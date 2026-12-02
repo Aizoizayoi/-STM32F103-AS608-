@@ -112,7 +112,6 @@ as608_ack_t AS608_FastSearch(uint8_t buf_id, uint16_t start_page, uint16_t page_
                              uint16_t *page_id, uint16_t *score);
 as608_ack_t AS608_GenBinImage(uint8_t img_type);
 as608_ack_t AS608_TemplateCnt(uint16_t *count);
-as608_ack_t AS608_ReadIndexTable(uint16_t *IndexTable);
 
 const char *AS608_AckStr(as608_ack_t ack);		//将确认码转换为可读字符串
 extern AS608_IT_T AS608_Wakeup_Status;

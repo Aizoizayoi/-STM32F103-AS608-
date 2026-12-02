@@ -433,11 +433,6 @@ finger_menu_t FingerPrint_Wakeup(void)
 	return FINGER_MENU_START;//返回开始状态机，显示菜单，初始化标志位。
 }
 
-void AS608_ReadTable(uint16_t *IndexTable)
-{
-	as608_ack_t ack;
-	ack=AS608_ReadIndexTable(1);
-}
 
 void Fingerprint_UI(void)
 {
