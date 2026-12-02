@@ -1,0 +1,8 @@
+//
+// Created by Administrator on 2026/12/2.
+//
+
+#ifndef CUBEMX_TEMP_FINGERPRINT_DRV_H
+#define CUBEMX_TEMP_FINGERPRINT_DRV_H
+
+#endif //CUBEMX_TEMP_FINGERPRINT_DRV_H

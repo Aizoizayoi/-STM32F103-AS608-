@@ -1,0 +1,11 @@
+# CMake build output
+cmake-build-*/
+
+# CLion local settings
+.idea/
+
+# Keil build output and local settings
+MDK-ARM/CubeMX_Temp/
+MDK-ARM/Listings/
+MDK-ARM/Objects/
+*.uvguix.*

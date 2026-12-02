@@ -1,12 +1,33 @@
-#include "fingerprint/as608_drv.h"
+//
+// Created by Administrator on 2026/12/1.
+//
 
-#include "fingerprint/as608_usart_drv.h"
-#include "fingerprint/as608_usart_ins.h"
+#include "as608_drv.h"
+/* USER CODE BEGIN Header */
+/**
+  ******************************************************************************
+  * @file    as608_drv.c
+  * @brief   as608的指令发送即应答接收程序
+  ******************************************************************************
+  * @note	函数仅返还应答的确认码，即应答的第10位([9])，再通过将确认码转换为可读字符串，
+  * 		可通过串口发出对应答结果进行显示。接收到的应答是uint8类型，要进行转换为可读字符串。
+  * @details	1.根据指令包的格式进行封装，依次发送指令。接收应答，单独提取确认码返还。
+  * 			接收函数利用系统滴答时钟进行严格的超时退出机制，同时设置接收完成标志位，
+  * 			防止接收过程中被打断。
+  * 			2.设置转码函数，将确认码以字符串形式返还。
+  *
+  ******************************************************************************
+*/
+
+#include "as608_usart_drv.h"
+#include "as608_cmd.h"
+#include "usart_callback.h"
 #include "usart.h"
 
-
+AS608_IT_T AS608_Wakeup_Status = AS608_IT_SLEEP;
 uint32_t AS608_Address=0xFFFFFFFF;
 
+ /* -------------------------- usart通用发送数据函数 -------------------------- */
 
 /**
   * @brief  发送一个字节
@@ -18,8 +39,52 @@ void AS608_SendData(uint8_t Data)
 	HAL_UART_Transmit(&huart2,&Data,1,HAL_MAX_DELAY);
 }
 
+
 /**
-  * @brief  发送包头 EF01
+  * @brief  发送多个字节数据
+  * @param  String: 数据指针
+  * @param  Len: 数据长度
+  * @retval None
+  */
+ void AS608_SendBytes(uint8_t *String, uint8_t Len)
+ {
+	 uint8_t i = 0;
+	 for(i = 0; i < Len; i++)
+	 {
+		 AS608_SendData(String[i]);
+	 }
+ }
+
+as608_ack_t AS608_WakeUp()
+{
+	if(AS608_Wakeup_Status==AS608_IT_WAKEUP)
+	{
+		AS608_Wakeup_Status=AS608_IT_SLEEP;
+		return AS608_ACK_OK;
+	}
+	return AS608_ACK_COMM_ERR;
+}
+
+ /* -------------------------- EXIT中断唤醒 -------------------------- */
+uint8_t finger_arm = 1;
+void AS608_GPIO_EXTI_Callback()
+{
+	if (finger_arm)
+		AS608_Wakeup_Status=AS608_IT_WAKEUP;
+}
+
+uint8_t Get_finger_arm(void)
+{
+	return finger_arm;
+}
+void Set_finger_arm(uint8_t arm)
+{
+	finger_arm = arm;
+}
+
+ /* -------------------------- 指令包组包函数 -------------------------- */
+/**
+  * @brief  发送2字节固定包头 EF01
   * @param  None
   * @retval None
   */
@@ -30,11 +95,11 @@ void AS608_SendHead(void)
 }
 
 /**
-  * @brief  发送芯片地址
+  * @brief  发送4字节芯片地址
   * @param  None
   * @retval None
   */
-void AS608_SendAS608_Address(void)
+void AS608_SendAddr(void)
 {
 	AS608_SendData(AS608_Address >> 24);
 	AS608_SendData(AS608_Address >> 16);
@@ -43,17 +108,17 @@ void AS608_SendAS608_Address(void)
 }
 
 /**
-  * @brief  发送包标识
+  * @brief  发送1字节包标识
   * @param  PID: 包标识
   * @retval None
   */
-void AS608_SendPID(uint8_t PID)
+void AS608_SendPid(uint8_t PID)
 {
 	AS608_SendData(PID);
 }
 
 /**
-  * @brief  发送包长度
+  * @brief  发送2字节包长度
   * @param  Len: 包长度（指令码到校验和的字节数）
   * @retval None
   */
@@ -64,36 +129,22 @@ void AS608_SendLen(uint16_t Len)
 }
 
 /**
-  * @brief  发送指令码
+  * @brief  发送1字节指令码
   * @param  Command: 指令码
   * @retval None
   */
-void AS608_SendCommand(uint8_t Command)
+void AS608_SendCmd(uint8_t Command)
 {
 	AS608_SendData(Command);
 }
 
-/**
-  * @brief  发送字符串数据
-  * @param  String: 数据指针
-  * @param  Len: 数据长度
-  * @retval None
-  */
-void AS608_SendString(uint8_t *String, uint8_t Len)
-{
-	uint8_t i = 0;
-	for(i = 0; i < Len; i++)
-	{
-		AS608_SendData(String[i]);
-	}
-}
 
 /**
-  * @brief  发送校验和
+  * @brief  发送2字节校验和
   * @param  Check: 校验和（包标识到校验和前所有字节之和）
   * @retval None
   */
-void AS608_SendCheck(uint16_t Check)
+void AS608_SendSum(uint16_t Check)
 {
 	AS608_SendData(Check >> 8);
 	AS608_SendData(Check);
@@ -103,33 +154,35 @@ void AS608_SendCheck(uint16_t Check)
 /**
   * @brief  接收应答并印证应答合法性
   * @param  Timeout 超时时长
-  * @retval NULL/USART2_RX_Receive，接收到的数据的头指针
+  * @retval NULL/as608_rx_frame，接收到的数据的头指针
   */
 
-uint8_t *VertifyAck(uint16_t Timeout)
+uint8_t *AS608_WaitFrame(uint16_t Timeout)
 {
 	uint32_t Tick_Start;
 
 	Tick_Start = HAL_GetTick();
 
-	while ((HAL_GetTick() - Tick_Start) < Timeout)
+	while ((HAL_GetTick() - Tick_Start) < Timeout)	//2s左右超时
 	{
-		if(USART2_RX_STA!=AS608_Receive_RecDone)
-		{
-			continue;
-		}
-		if(AS608_AckVertify()!=AS608_Data_AckOK)
-		{
+		if(as608_rx_sta==AS608_RX_ERROR)
 			return NULL;
-		}
-		else
-			return USART2_RX_Receive;
+		if(as608_rx_sta!=AS608_RX_DONE)
+			continue;
+
+		as608_rx_sta = AS608_RX_IDLE;
+		if(AS608_CheckFrame()!=AS608_FRAME_OK)
+			return NULL;
+		return as608_rx_frame;
 	}
 	return NULL;
 }
 
+
+ /* -------------------------- as608特定指令发送函数 -------------------------- */
+
 /**
-  * @brief  录入图像
+  * @brief  录入指纹图像
   * @param  None
   * @retval Result: 确认码
   *   @arg 00H: 录入成功
@@ -138,26 +191,26 @@ uint8_t *VertifyAck(uint16_t Timeout)
   *   @arg 03H: 录入不成功
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_GetImage(void)
+as608_ack_t AS608_GetImage(void)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x03);
-	AS608_SendCommand(PS_GetImage);
+	AS608_SendCmd(PS_GetImage);
 	Length = 0x01 + 0x03 + PS_GetImage;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -171,27 +224,27 @@ uint8_t AS608_PS_GetImage(void)
   *   @arg 其它: 生成特征失败
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_GenChar(uint8_t BufferID)
+as608_ack_t AS608_GenChar(uint8_t BufferID)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x04);
-	AS608_SendCommand(PS_GenChar);
+	AS608_SendCmd(PS_GenChar);
 	AS608_SendData(BufferID);
 	Length = 0x01 + 0x04 + PS_GenChar + BufferID;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -203,30 +256,30 @@ uint8_t AS608_PS_GenChar(uint8_t BufferID)
   *   @arg 08H: 指纹不匹配
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_Match(uint16_t *Score)
+as608_ack_t AS608_Match(uint16_t *Score)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x03);
-	AS608_SendCommand(PS_Match);
+	AS608_SendCmd(PS_Match);
 	Length = 0x01 + 0x03 + PS_Match;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
 	{
 		if(Score != NULL)
 			*Score = ((uint16_t)Data[10] << 8) | (uint16_t)Data[11];
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	}
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -244,19 +297,19 @@ uint8_t AS608_PS_Match(uint16_t *Score)
   *   @arg 09H: 没搜索到
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_Search(uint8_t BufferID, uint16_t StartPage, uint16_t PageNum,
+as608_ack_t AS608_Search(uint8_t BufferID, uint16_t StartPage, uint16_t PageNum,
 						uint16_t *PageID, uint16_t *MatchScore)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x08);
-	AS608_SendCommand(PS_Search);
+	AS608_SendCmd(PS_Search);
 	AS608_SendData(BufferID);
 	AS608_SendData(StartPage >> 8);
 	AS608_SendData(StartPage);
@@ -265,19 +318,19 @@ uint8_t AS608_PS_Search(uint8_t BufferID, uint16_t StartPage, uint16_t PageNum,
 	Length = 0x01 + 0x08 + PS_Search + BufferID
 		   + (StartPage >> 8) + (StartPage & 0xFF)
 		   + (PageNum >> 8) + (PageNum & 0xFF);
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
 	{
 		if(PageID != NULL)
 			*PageID = ((uint16_t)Data[10] << 8) | (uint16_t)Data[11];
 		if(MatchScore != NULL)
 			*MatchScore = ((uint16_t)Data[12] << 8) | (uint16_t)Data[13];
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	}
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -289,26 +342,26 @@ uint8_t AS608_PS_Search(uint8_t BufferID, uint16_t StartPage, uint16_t PageNum,
   *   @arg 0AH: 合并失败
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_RegModel(void)
+as608_ack_t AS608_RegModel(void)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x03);
-	AS608_SendCommand(PS_RegModel);
+	AS608_SendCmd(PS_RegModel);
 	Length = 0x01 + 0x03 + PS_RegModel;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -323,30 +376,30 @@ uint8_t AS608_PS_RegModel(void)
   *   @arg 其它: 储存失败
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_StoreChar(uint8_t BufferID, uint16_t PageID)
+as608_ack_t AS608_StoreChar(uint8_t BufferID, uint16_t PageID)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x06);
-	AS608_SendCommand(PS_StoreChar);
+	AS608_SendCmd(PS_StoreChar);
 	AS608_SendData(BufferID);
 	AS608_SendData(PageID >> 8);
 	AS608_SendData(PageID);
 	Length = 0x01 + 0x06 + PS_StoreChar + BufferID
 		   + (PageID >> 8) + (PageID & 0xFF);
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -361,30 +414,30 @@ uint8_t AS608_PS_StoreChar(uint8_t BufferID, uint16_t PageID)
   *   @arg 其它: 读出失败
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_LoadChar(uint8_t BufferID, uint16_t PageID)
+as608_ack_t AS608_LoadChar(uint8_t BufferID, uint16_t PageID)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x06);
-	AS608_SendCommand(PS_LoadChar);
+	AS608_SendCmd(PS_LoadChar);
 	AS608_SendData(BufferID);
 	AS608_SendData(PageID >> 8);
 	AS608_SendData(PageID);
 	Length = 0x01 + 0x06 + PS_LoadChar + BufferID
 		   + (PageID >> 8) + (PageID & 0xFF);
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -398,27 +451,27 @@ uint8_t AS608_PS_LoadChar(uint8_t BufferID, uint16_t PageID)
   *   @arg 其它: 不能发送后续数据包
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_UpChar(uint8_t BufferID)
+as608_ack_t AS608_UpChar(uint8_t BufferID)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x04);
-	AS608_SendCommand(PS_UpChar);
+	AS608_SendCmd(PS_UpChar);
 	AS608_SendData(BufferID);
 	Length = 0x01 + 0x04 + PS_UpChar + BufferID;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -432,27 +485,27 @@ uint8_t AS608_PS_UpChar(uint8_t BufferID)
   *   @arg 其它: 不能接收后续数据包
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_DownChar(uint8_t BufferID)
+as608_ack_t AS608_DownChar(uint8_t BufferID)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x04);
-	AS608_SendCommand(PS_DownChar);
+	AS608_SendCmd(PS_DownChar);
 	AS608_SendData(BufferID);
 	Length = 0x01 + 0x04 + PS_DownChar + BufferID;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -464,26 +517,26 @@ uint8_t AS608_PS_DownChar(uint8_t BufferID)
   *   @arg 其它: 不能发送后续数据包
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_UpImage(void)
+as608_ack_t AS608_UpImage(void)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x03);
-	AS608_SendCommand(PS_UpImage);
+	AS608_SendCmd(PS_UpImage);
 	Length = 0x01 + 0x03 + PS_UpImage;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -495,26 +548,26 @@ uint8_t AS608_PS_UpImage(void)
   *   @arg 其它: 不能接收后续数据包
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_DownImage(void)
+as608_ack_t AS608_DownImage(void)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x03);
-	AS608_SendCommand(PS_DownImage);
+	AS608_SendCmd(PS_DownImage);
 	Length = 0x01 + 0x03 + PS_DownImage;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -527,18 +580,18 @@ uint8_t AS608_PS_DownImage(void)
   *   @arg 其它: 删除失败
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_DeletChar(uint16_t PageID, uint16_t N)
+as608_ack_t AS608_DeleteChar(uint16_t PageID, uint16_t N)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x07);
-	AS608_SendCommand(PS_DeletChar);
+	AS608_SendCmd(PS_DeletChar);
 	AS608_SendData(PageID >> 8);
 	AS608_SendData(PageID);
 	AS608_SendData(N >> 8);
@@ -546,13 +599,13 @@ uint8_t AS608_PS_DeletChar(uint16_t PageID, uint16_t N)
 	Length = 0x01 + 0x07 + PS_DeletChar
 		   + (PageID >> 8) + (PageID & 0xFF)
 		   + (N >> 8) + (N & 0xFF);
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -564,26 +617,26 @@ uint8_t AS608_PS_DeletChar(uint16_t PageID, uint16_t N)
   *   @arg 其它: 清空失败
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_Empty(void)
+as608_ack_t AS608_EmptyDb(void)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x03);
-	AS608_SendCommand(PS_Empty);
+	AS608_SendCmd(PS_Empty);
 	Length = 0x01 + 0x03 + PS_Empty;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -602,28 +655,28 @@ uint8_t AS608_PS_Empty(void)
   *   @arg 其它: 失败
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_WriteReg(uint8_t RegNum, uint8_t VALUE)
+as608_ack_t AS608_WriteReg(uint8_t RegNum, uint8_t VALUE)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x05);
-	AS608_SendCommand(PS_WriteReg);
+	AS608_SendCmd(PS_WriteReg);
 	AS608_SendData(RegNum);
 	AS608_SendData(VALUE);
 	Length = 0x01 + 0x05 + PS_WriteReg + RegNum + VALUE;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -635,23 +688,23 @@ uint8_t AS608_PS_WriteReg(uint8_t RegNum, uint8_t VALUE)
   *   @arg 其它: 失败
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_ReadSysPara(uint8_t *Para)
+as608_ack_t AS608_ReadSysPara(uint8_t *Para)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 	uint8_t i;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x03);
-	AS608_SendCommand(PS_ReadSysPara);
+	AS608_SendCmd(PS_ReadSysPara);
 	Length = 0x01 + 0x03 + PS_ReadSysPara;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
 	{
 		if(Para != NULL)
@@ -661,10 +714,10 @@ uint8_t AS608_PS_ReadSysPara(uint8_t *Para)
 				Para[i] = Data[10 + i];
 			}
 		}
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	}
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -676,30 +729,30 @@ uint8_t AS608_PS_ReadSysPara(uint8_t *Para)
   *   @arg 其它: 注册失败
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_Enroll(uint16_t *PageID)
+as608_ack_t AS608_Enroll(uint16_t *PageID)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x03);
-	AS608_SendCommand(PS_Enroll);
+	AS608_SendCmd(PS_Enroll);
 	Length = 0x01 + 0x03 + PS_Enroll;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
 	{
 		if(PageID != NULL)
 			*PageID = ((uint16_t)Data[10] << 8) | (uint16_t)Data[11];
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	}
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -709,37 +762,39 @@ uint8_t AS608_PS_Enroll(uint16_t *PageID)
   * @param  MatchScore: 返回匹配得分（可为 NULL）
   * @retval Result: 确认码
   *   @arg 00H: 搜索到
-  *   @arg 其它: 失败
+  *   @arg 09H: 没搜到
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_Identify(uint16_t *PageID, uint16_t *MatchScore)
+as608_ack_t AS608_Identify(uint16_t *PageID, uint16_t *MatchScore)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x03);
-	AS608_SendCommand(PS_Identify);
+	AS608_SendCmd(PS_Identify);
 	Length = 0x01 + 0x03 + PS_Identify;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
 	{
 		if(PageID != NULL)
 			*PageID = ((uint16_t)Data[10] << 8) | (uint16_t)Data[11];
 		if(MatchScore != NULL)
 			*MatchScore = ((uint16_t)Data[12] << 8) | (uint16_t)Data[13];
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	}
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
+
+
 
 /**
   * @brief  设置设备握手口令
@@ -748,11 +803,11 @@ uint8_t AS608_PS_Identify(uint16_t *PageID, uint16_t *MatchScore)
   *   @arg 00H: 成功
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_SetPwd(uint32_t Password)
+as608_ack_t AS608_SetPwd(uint32_t Password)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 	uint8_t pwd0, pwd1, pwd2, pwd3;
 
 	pwd0 = (Password >> 24) & 0xFF;
@@ -760,24 +815,24 @@ uint8_t AS608_PS_SetPwd(uint32_t Password)
 	pwd2 = (Password >> 8) & 0xFF;
 	pwd3 = Password & 0xFF;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x07);
-	AS608_SendCommand(PS_SetPwd);
+	AS608_SendCmd(PS_SetPwd);
 	AS608_SendData(pwd0);
 	AS608_SendData(pwd1);
 	AS608_SendData(pwd2);
 	AS608_SendData(pwd3);
 	Length = 0x01 + 0x07 + PS_SetPwd + pwd0 + pwd1 + pwd2 + pwd3;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -789,11 +844,11 @@ uint8_t AS608_PS_SetPwd(uint32_t Password)
   *   @arg 13H: 口令不正确
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_VfyPwd(uint32_t Password)
+as608_ack_t AS608_VerifyPwd(uint32_t Password)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 	uint8_t pwd0, pwd1, pwd2, pwd3;
 
 	pwd0 = (Password >> 24) & 0xFF;
@@ -801,24 +856,24 @@ uint8_t AS608_PS_VfyPwd(uint32_t Password)
 	pwd2 = (Password >> 8) & 0xFF;
 	pwd3 = Password & 0xFF;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x07);
-	AS608_SendCommand(PS_VfyPwd);
+	AS608_SendCmd(PS_VfyPwd);
 	AS608_SendData(pwd0);
 	AS608_SendData(pwd1);
 	AS608_SendData(pwd2);
 	AS608_SendData(pwd3);
 	Length = 0x01 + 0x07 + PS_VfyPwd + pwd0 + pwd1 + pwd2 + pwd3;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -829,22 +884,22 @@ uint8_t AS608_PS_VfyPwd(uint32_t Password)
   *   @arg 00H: 成功
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_GetRandomCode(uint8_t *Random)
+as608_ack_t AS608_GetRandom(uint8_t *Random)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 	uint8_t i;
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x03);
-	AS608_SendCommand(PS_GetRandomCode);
+	AS608_SendCmd(PS_GetRandomCode);
 	Length = 0x01 + 0x03 + PS_GetRandomCode;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
 	{
 		if(Random != NULL)
@@ -854,10 +909,10 @@ uint8_t AS608_PS_GetRandomCode(uint8_t *Random)
 				Random[i] = Data[10 + i];
 			}
 		}
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	}
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -869,11 +924,11 @@ uint8_t AS608_PS_GetRandomCode(uint8_t *Random)
   *   @arg 01H: 收包有错
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_SetChipAddr(uint32_t NewAddr)
+as608_ack_t AS608_SetChipAddr(uint32_t NewAddr)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 	uint8_t a0, a1, a2, a3;
 
 	a0 = (NewAddr >> 24) & 0xFF;
@@ -881,28 +936,28 @@ uint8_t AS608_PS_SetChipAddr(uint32_t NewAddr)
 	a2 = (NewAddr >> 8) & 0xFF;
 	a3 = NewAddr & 0xFF;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x07);
-	AS608_SendCommand(PS_SetChipAddr);
+	AS608_SendCmd(PS_SetChipAddr);
 	AS608_SendData(a0);
 	AS608_SendData(a1);
 	AS608_SendData(a2);
 	AS608_SendData(a3);
 	Length = 0x01 + 0x07 + PS_SetChipAddr + a0 + a1 + a2 + a3;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
 	{
-		Result = Data[9];
-		if(Result == AS608_OK)
+		Result = (as608_ack_t)Data[9];
+		if(Result == AS608_ACK_OK)
 			AS608_Address = NewAddr;
 	}
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -914,26 +969,26 @@ uint8_t AS608_PS_SetChipAddr(uint32_t NewAddr)
   *   @arg 其它: 失败
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_ReadINFpage(void)
+as608_ack_t AS608_ReadInfoPage(void)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x03);
-	AS608_SendCommand(PS_ReadINFpage);
+	AS608_SendCmd(PS_ReadINFpage);
 	Length = 0x01 + 0x03 + PS_ReadINFpage;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -947,30 +1002,30 @@ uint8_t AS608_PS_ReadINFpage(void)
   *   @arg 其它: 失败
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_Port_Control(uint8_t ControlCode)
+as608_ack_t AS608_PortCtrl(uint8_t ControlCode)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
 	if(ControlCode != 0 && ControlCode != 1)
 		ControlCode = 1;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x04);
-	AS608_SendCommand(PS_Port_Control);
+	AS608_SendCmd(PS_Port_Control);
 	AS608_SendData(ControlCode);
 	Length = 0x01 + 0x04 + PS_Port_Control + ControlCode;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -983,19 +1038,19 @@ uint8_t AS608_PS_Port_Control(uint8_t ControlCode)
   *   @arg 其它: 失败
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_WriteNotepad(uint8_t NotePageNum, uint8_t *UserContent)
+as608_ack_t AS608_WriteNote(uint8_t NotePageNum, uint8_t *UserContent)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 	uint8_t i;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x36);
-	AS608_SendCommand(PS_WriteNotepad);
+	AS608_SendCmd(PS_WriteNotepad);
 	AS608_SendData(NotePageNum);
 	Length = 0x01 + 0x36 + PS_WriteNotepad + NotePageNum;
 	for(i = 0; i < 32; i++)
@@ -1004,13 +1059,13 @@ uint8_t AS608_PS_WriteNotepad(uint8_t NotePageNum, uint8_t *UserContent)
 		AS608_SendData(byte);
 		Length += byte;
 	}
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -1023,24 +1078,24 @@ uint8_t AS608_PS_WriteNotepad(uint8_t NotePageNum, uint8_t *UserContent)
   *   @arg 其它: 失败
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_ReadNotepad(uint8_t NotePageNum, uint8_t *UserContent)
+as608_ack_t AS608_ReadNote(uint8_t NotePageNum, uint8_t *UserContent)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 	uint8_t i;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x04);
-	AS608_SendCommand(PS_ReadNotepad);
+	AS608_SendCmd(PS_ReadNotepad);
 	AS608_SendData(NotePageNum);
 	Length = 0x01 + 0x04 + PS_ReadNotepad + NotePageNum;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
 	{
 		if(UserContent != NULL)
@@ -1050,10 +1105,10 @@ uint8_t AS608_PS_ReadNotepad(uint8_t NotePageNum, uint8_t *UserContent)
 				UserContent[i] = Data[10 + i];
 			}
 		}
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	}
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -1067,27 +1122,27 @@ uint8_t AS608_PS_ReadNotepad(uint8_t NotePageNum, uint8_t *UserContent)
   *   @arg 其它: 失败
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_BurnCode(uint8_t Mode)
+as608_ack_t AS608_BurnCode(uint8_t Mode)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x04);
-	AS608_SendCommand(PS_BurnCode);
+	AS608_SendCmd(PS_BurnCode);
 	AS608_SendData(Mode);
 	Length = 0x01 + 0x04 + PS_BurnCode + Mode;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -1105,19 +1160,19 @@ uint8_t AS608_PS_BurnCode(uint8_t Mode)
   *   @arg 09H: 没搜索到
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_HighSpeedSearch(uint8_t BufferID, uint16_t StartPage, uint16_t PageNum,
+as608_ack_t AS608_FastSearch(uint8_t BufferID, uint16_t StartPage, uint16_t PageNum,
 								 uint16_t *PageID, uint16_t *MatchScore)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x08);
-	AS608_SendCommand(PS_HighSpeedSearch);
+	AS608_SendCmd(PS_HighSpeedSearch);
 	AS608_SendData(BufferID);
 	AS608_SendData(StartPage >> 8);
 	AS608_SendData(StartPage);
@@ -1126,19 +1181,19 @@ uint8_t AS608_PS_HighSpeedSearch(uint8_t BufferID, uint16_t StartPage, uint16_t 
 	Length = 0x01 + 0x08 + PS_HighSpeedSearch + BufferID
 		   + (StartPage >> 8) + (StartPage & 0xFF)
 		   + (PageNum >> 8) + (PageNum & 0xFF);
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
 	{
 		if(PageID != NULL)
 			*PageID = ((uint16_t)Data[10] << 8) | (uint16_t)Data[11];
 		if(MatchScore != NULL)
 			*MatchScore = ((uint16_t)Data[12] << 8) | (uint16_t)Data[13];
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	}
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -1153,27 +1208,27 @@ uint8_t AS608_PS_HighSpeedSearch(uint8_t BufferID, uint16_t StartPage, uint16_t 
   *   @arg 其它: 失败
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_GenBinImage(uint8_t BinImgType)
+as608_ack_t AS608_GenBinImage(uint8_t BinImgType)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x04);
-	AS608_SendCommand(PS_GenBinImage);
+	AS608_SendCmd(PS_GenBinImage);
 	AS608_SendData(BinImgType);
 	Length = 0x01 + 0x04 + PS_GenBinImage + BinImgType;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
 
@@ -1184,44 +1239,67 @@ uint8_t AS608_PS_GenBinImage(uint8_t BinImgType)
   *   @arg 00H: 成功
   *   @arg FFH: 通信失败
   */
-uint8_t AS608_PS_ValidTempleteNum(uint16_t *ValidN)
+as608_ack_t AS608_TemplateCnt(uint16_t *ValidN)
 {
 	uint16_t Length;
 	uint8_t *Data;
-	uint8_t Result;
+	as608_ack_t Result;
 
-	AS608_BeginReceive();
+	AS608_BeginRx();
 	AS608_SendHead();
-	AS608_SendAS608_Address();
-	AS608_SendPID(0x01);
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
 	AS608_SendLen(0x03);
-	AS608_SendCommand(PS_ValidTempletenum);
+	AS608_SendCmd(PS_ValidTempletenum);
 	Length = 0x01 + 0x03 + PS_ValidTempletenum;
-	AS608_SendCheck(Length);
+	AS608_SendSum(Length);
 
-	Data = VertifyAck(2000);
+	Data = AS608_WaitFrame(2000);
 	if(Data)
 	{
 		if(ValidN != NULL)
 			*ValidN = ((uint16_t)Data[10] << 8) | (uint16_t)Data[11];
-		Result = Data[9];
+		Result = (as608_ack_t)Data[9];
 	}
 	else
-		Result = 0xFF;
+		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
+as608_ack_t AS608_ReadIndexTable(uint16_t *IndexTable)
+{
+	uint16_t Length;
+	uint8_t *Data;
+	as608_ack_t Result;
 
+
+	AS608_BeginRx();
+	AS608_SendHead();
+	AS608_SendAddr();
+	AS608_SendPid(0x01);
+	AS608_SendLen(0x03);
+	AS608_SendCmd(PS_ReadIndexTable);
+	Length = 0x01 + 0x03 + PS_ReadIndexTable;
+	AS608_SendSum(Length);
+
+
+	Data = AS608_WaitFrame(2000);
+	if(Data)
+		Result = (as608_ack_t)Data[9];
+	else
+		Result = AS608_ACK_COMM_ERR;
+	return Result;
+}
 
 /**
   * @brief  将确认码转换为可读字符串（使用英文，避免 Keil/ARMCC 对 UTF-8 中文源文件解析出错）
   * @param  ensure: 模块返回的确认码
   * @retval 对应说明字符串
   */
-const char *EnsureMessage(uint8_t ensure)
+const char *AS608_AckStr(as608_ack_t ack)
 {
 	const char *p;
 
-	switch(ensure)
+	switch(ack)
 	{
 		case 0x00: p = "OK"; break;
 		case 0x01: p = "Packet receive error"; break;
@@ -1255,3 +1333,6 @@ const char *EnsureMessage(uint8_t ensure)
 	}
 	return p;
 }
+//
+// Created by Administrator on 2026/12/2.
+//

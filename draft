@@ -1,0 +1,63 @@
+消抖放在主循环里做，中断只负责记下上升沿。PB0 要连续保持高电平约 30 ms 才算一次有效按下；一次搜索结束前，以及引脚还没稳定变低之前，后面的上升沿全部丢掉。
+
+中断回调改成只在允许时置标志：
+
+```c
+static uint8_t finger_arm = 1;   /* 1：可以接受下一次按下 */
+
+void AS608_GPIO_EXTI_Callback(void)
+{
+    if (finger_arm == 1U)
+        AS608_Wakeup_Status = AS608_IT_WAKEUP;
+}
+```
+
+`FINGER_MENU_HOME` 里先确认这不是毛刺，再进入搜索。引脚已经回到低电平，就把这次标志清掉：
+
+```c
+static uint32_t press_tick;
+static uint8_t press_timing;
+
+if (AS608_Wakeup_Status == AS608_IT_WAKEUP && finger_arm == 1U)
+{
+    if (HAL_GPIO_ReadPin(AS608_INT_GPIO_Port, AS608_INT_Pin) != GPIO_PIN_SET)
+    {
+        AS608_Wakeup_Status = AS608_IT_SLEEP;   /* 高电平没站住 */
+        press_timing = 0U;
+        return;
+    }
+    if (press_timing == 0U)
+    {
+        press_tick = HAL_GetTick();
+        press_timing = 1U;
+        return;
+    }
+    if (HAL_GetTick() - press_tick < 30U)
+        return;                                 /* 未满 30 ms */
+
+    finger_arm = 0U;                            /* 锁定，抬起时的回跳不再触发 */
+    press_timing = 0U;
+    AS608_Wakeup_Status = AS608_IT_SLEEP;
+    tick_start = HAL_GetTick();
+    menu = FINGER_MENU_WAKEUP;
+    return;
+}
+```
+
+搜索仍在 `FINGER_MENU_WAKEUP` 里做，此时手指还按着，PB0 为高。`GetImage` 返回 `0x02` 或 `0x03` 时继续拍，不要因为第一帧失败就回到主菜单。得到 `0x00` 后再做 `GenChar` 和 `Search`。
+
+无论匹配成功还是失败，结束后都不要立刻允许下一次按下。等 PB0 连续约 100 ms 保持低电平，再把 `finger_arm` 置回 1：
+
+```c
+static uint32_t release_tick;
+
+if (finger_arm == 0U && menu != FINGER_MENU_WAKEUP)
+{
+    if (HAL_GPIO_ReadPin(AS608_INT_GPIO_Port, AS608_INT_Pin) == GPIO_PIN_SET)
+        release_tick = HAL_GetTick();          /* 还按着，或正在回跳 */
+    else if (HAL_GetTick() - release_tick >= 100U)
+        finger_arm = 1U;
+}
+```
+
+现在的 `finger_lift_flag` 是在引脚变低的那一次调用里采图，抬起时的回跳会再触发一次。这段确认和锁定代替它。30 ms 滤掉按下时的窄脉冲，100 ms 滤掉松开时的来回跳。
