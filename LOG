@@ -41,7 +41,7 @@ TODO：
 bug5:list 功能里怎么有个uint16_t ValidN=0？
 
 12/03
-TODO：
+
 1.读指纹库：指纹存储设定为只能存10个，所以用PAGE0就行，读也只用读page0的  - Done
 2.指纹信息写入AS608Flash  - Done
 
@@ -53,7 +53,7 @@ update：
 
 12/02:
 update: 修改成clion版本
-TODO：
+
 1.加入消抖解决bug3  - DONE
     但偶尔指纹识别成功后等待10s，串口才能显示菜单。存在未知阻塞。。。
 2.将指纹map存入as608flash，随启动读出，确保每次复电后也能读出指纹存储未知+整库搜索的指令
