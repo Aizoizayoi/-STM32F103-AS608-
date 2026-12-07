@@ -11,6 +11,8 @@
 
 static volatile uint8_t rx_ifdone = 0;
 static volatile uint16_t rx_len = 0;
+static uint8_t rx_buf[CH340_RX_SIZE];
+static uint8_t rx_buf_armed = 0;
 
 
 
@@ -35,20 +37,43 @@ static uint8_t Ch340_IsPrintable(const uint8_t *String, uint16_t len)
 ch340_rxsta_t CH340_ReadStr(uint8_t *ReceiveString, uint16_t ReceiveSize)
 {
 	ch340_rxsta_t ReadStr_status;
+	uint16_t i;
 
 	if (ReceiveString == NULL || ReceiveSize < 2U)
 		return CH340_RX_ERR;
 
-	/* 先处理已经到的一帧，避免重新启动接收把缓冲区盖掉 */
+	/* 一帧已经进了内部缓冲区。调用方每次传入的数组可能不同，不能让 HAL 直接写调用方的数组。 */
 	if (rx_ifdone == 1U)
 	{
-		ReadStr_status = CH340_PreProcess(ReceiveString, ReceiveSize);
-		rx_ifdone = 0U;
-		return ReadStr_status;
+		if (rx_buf_armed == 0U)
+		{
+			rx_ifdone = 0U;
+			rx_len = 0U;
+		}
+		else
+		{
+			ReadStr_status = CH340_PreProcess(rx_buf, ReceiveSize);
+			rx_ifdone = 0U;
+			rx_buf_armed = 0U;
+			if (ReadStr_status == CH340_RX_OK)
+			{
+				for (i = 0; i <= rx_len && i < ReceiveSize; i++)
+					ReceiveString[i] = rx_buf[i];
+			}
+			return ReadStr_status;
+		}
 	}
 
+	/* 正在接收的不是内部缓冲区时，这一帧会写进上一个菜单的数组，必须停掉重开 */
 	if (huart1.RxState == HAL_UART_STATE_BUSY_RX)
-		return CH340_RX_NO_DATA;
+	{
+		if (rx_buf_armed != 0U)
+			return CH340_RX_NO_DATA;
+
+		(void)HAL_UART_AbortReceive(&huart1);
+		rx_ifdone = 0U;
+		rx_len = 0U;
+	}
 
 	if (huart1.RxState == HAL_UART_STATE_READY &&
 		(__HAL_UART_GET_FLAG(&huart1, UART_FLAG_ORE) == SET))
@@ -56,9 +81,10 @@ ch340_rxsta_t CH340_ReadStr(uint8_t *ReceiveString, uint16_t ReceiveSize)
 		__HAL_UART_CLEAR_OREFLAG(&huart1);
 	}
 
-	if (HAL_UARTEx_ReceiveToIdle_IT(&huart1, ReceiveString, (uint16_t)(ReceiveSize - 1U)) != HAL_OK)
+	if (HAL_UARTEx_ReceiveToIdle_IT(&huart1, rx_buf, (uint16_t)(CH340_RX_SIZE - 1U)) != HAL_OK)
 		return CH340_RX_ERR;
 
+	rx_buf_armed = 1U;
 	return CH340_RX_NO_DATA;
 }
 

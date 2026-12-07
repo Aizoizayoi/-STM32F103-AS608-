@@ -47,7 +47,7 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
     if(GPIO_Pin==AS608_INT_Pin)
     {
-        AS608_GPIO_EXTI_Callback();
+        AS608_GPIO_EXIT_Callback();
     }
 
     else if(GPIO_Pin==PCF8574_INT_Pin)

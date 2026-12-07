@@ -19,6 +19,8 @@
   ******************************************************************************
 */
 
+#include <stdio.h>
+
 #include "as608_usart_drv.h"
 #include "as608_cmd.h"
 #include "usart_callback.h"
@@ -66,8 +68,8 @@ as608_ack_t AS608_WakeUp()
 }
 
  /* -------------------------- EXIT中断唤醒 -------------------------- */
-uint8_t finger_arm = 1;
-void AS608_GPIO_EXTI_Callback()
+static uint8_t finger_arm = 1;
+void AS608_GPIO_EXIT_Callback()
 {
 	if (finger_arm)
 		AS608_Wakeup_Status=AS608_IT_WAKEUP;
@@ -1049,10 +1051,10 @@ as608_ack_t AS608_WriteNote(uint8_t NotePageNum, uint8_t *UserContent)
 	AS608_SendHead();
 	AS608_SendAddr();
 	AS608_SendPid(0x01);
-	AS608_SendLen(0x36);
+	AS608_SendLen(0x24);
 	AS608_SendCmd(PS_WriteNotepad);
 	AS608_SendData(NotePageNum);
-	Length = 0x01 + 0x36 + PS_WriteNotepad + NotePageNum;
+	Length = 0x01 + 0x24 + PS_WriteNotepad + NotePageNum;
 	for(i = 0; i < 32; i++)
 	{
 		uint8_t byte = (UserContent != NULL) ? UserContent[i] : 0;
@@ -1239,11 +1241,12 @@ as608_ack_t AS608_GenBinImage(uint8_t BinImgType)
   *   @arg 00H: 成功
   *   @arg FFH: 通信失败
   */
-as608_ack_t AS608_TemplateCnt(uint16_t *ValidN)
+as608_ack_t AS608_ValidTempletenum(uint16_t *ValidN)
 {
 	uint16_t Length;
 	uint8_t *Data;
 	as608_ack_t Result;
+
 
 	AS608_BeginRx();
 	AS608_SendHead();
@@ -1255,6 +1258,7 @@ as608_ack_t AS608_TemplateCnt(uint16_t *ValidN)
 	AS608_SendSum(Length);
 
 	Data = AS608_WaitFrame(2000);
+
 	if(Data)
 	{
 		if(ValidN != NULL)
@@ -1265,9 +1269,10 @@ as608_ack_t AS608_TemplateCnt(uint16_t *ValidN)
 		Result = AS608_ACK_COMM_ERR;
 	return Result;
 }
-as608_ack_t AS608_ReadIndexTable(uint16_t *IndexTable)
+as608_ack_t AS608_ReadIndexTable(uint8_t Page,uint8_t *IndexTable)
 {
 	uint16_t Length;
+	uint8_t i;
 	uint8_t *Data;
 	as608_ack_t Result;
 
@@ -1276,13 +1281,20 @@ as608_ack_t AS608_ReadIndexTable(uint16_t *IndexTable)
 	AS608_SendHead();
 	AS608_SendAddr();
 	AS608_SendPid(0x01);
-	AS608_SendLen(0x03);
+	AS608_SendLen(0x04);
 	AS608_SendCmd(PS_ReadIndexTable);
-	Length = 0x01 + 0x03 + PS_ReadIndexTable;
+	AS608_SendData(Page);
+	Length = 0x01 + 0x04 + Page+PS_ReadIndexTable;
+
 	AS608_SendSum(Length);
 
 
 	Data = AS608_WaitFrame(2000);
+
+	for (i=0; i<32; i++)
+	{
+		IndexTable[i] = Data[i+10];
+	}
 	if(Data)
 		Result = (as608_ack_t)Data[9];
 	else
