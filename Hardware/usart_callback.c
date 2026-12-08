@@ -52,10 +52,6 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 
     else if(GPIO_Pin==PCF8574_INT_Pin)
     {
-        PCF8574_GPIO_EXTI_Callback();
+        PCF8574_GPIO_EXIT_Callback();
     }
-}
-void PCF8574_GPIO_EXTI_Callback(void)
-{
-    // 暂时留空，后续再写具体处理逻辑
 }

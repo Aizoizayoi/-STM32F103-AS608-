@@ -16,6 +16,7 @@
 #define FINGER_NAME_MAX_LEN     10U     /* 名称最大长度，含结尾 '\0' */
 #define FINGER_MAP_LIMIT        16U     /* 映射表容量。下标 0～15，即记事本页号 */
 
+/*----------- 超时时间设定 ----------*/
 #define MENU_WAIT_CHOICE		20000U
 #define DELETE_TIMEOUT			20000U
 #define ENROLL_TIMEOUT			20000U

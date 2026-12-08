@@ -19,6 +19,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "matrixkey_app.h"
+
 static finger_menu_t s_menu = FINGER_MENU_START;		//状态机状态
 static uint32_t s_press_tick;							//唤醒指纹匹配模式下，用于消抖的按压时间
 static uint8_t s_press_start_flag;						//唤醒指纹匹配模式下，用于消抖的开始按压标识符
@@ -680,6 +682,9 @@ finger_menu_t Fingerprint_Menu_Delete(void)
 	sl_delete_tick_start = 0;//重置计时
 	return FINGER_MENU_START;//回到状态机起始置位状态
 }
+
+static const char realpwd[7]="123456";
+
 /**
   * @brief  指纹系统UI
   * @return None
@@ -691,7 +696,23 @@ void Fingerprint_UI(void)
 	static uint32_t sl_release_tick;//抬手时间，用于消抖
 	uint16_t choice = 0;//选项
 
+
+
+	uint8_t pwd[100];
+	const uint8_t pwd_len=6;
+	MatrixKey_ReadPwd(pwd, pwd_len);
+
+	if (strcmp(realpwd,(const char *)pwd)==0)
+	{
+		printf("PWD=%s,Door Open\r\n",(const char *)pwd);
+	}
+
 	AS608_GetFPMap(s_finger_map);	//获取最新的指纹映射表信息
+	/*-------- 矩阵按键唤醒 ------*/
+	if (Get_pcf8574_int_flag()==1)
+	{
+		Set_pcf8574_int_flag(0);
+	}
 
 	/*-------- 指纹唤醒放手消抖 ------*/
 	/* Get_finger_arm和Set_finger_arm分别读取和设置finger_arm的状态，用于锁定放手、抬手状态。
@@ -747,6 +768,8 @@ void Fingerprint_UI(void)
 	case FINGER_MENU_START:		//显示主菜单状态
 		{
 			Fingerprint_Menu_ShowMenu();//打印菜单
+			AS608_Wakeup_Status = AS608_IT_SLEEP;
+
 			s_menu = FINGER_MENU_HOME;
 			break;
 		}

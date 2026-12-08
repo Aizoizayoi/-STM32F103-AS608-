@@ -46,8 +46,10 @@ add_executable(${CMAKE_PROJECT_NAME}
         Hardware/fingerprint/as608_drv.c
         Hardware/fingerprint/as608_usart_drv.c
         Hardware/fingerprint/fingerprint_app.c
-        Hardware/fingerprint/fingerprint_drv.c
-        Hardware/fingerprint/fingerprint_drv.h
+        Hardware/matrixkey/matrixkey_app.c
+        Hardware/matrixkey/matrixkey_app.h
+        Hardware/matrixkey/pcf8574_drv.c
+        Hardware/matrixkey/pcf8574_drv.h
 )
 
 # Add STM32CubeMX generated sources
@@ -69,6 +71,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
         ${CMAKE_SOURCE_DIR}/Hardware
         ${CMAKE_CURRENT_SOURCE_DIR}/Hardware/fingerprint
         ${CMAKE_CURRENT_SOURCE_DIR}/Hardware/ttl2usb
+        ${CMAKE_CURRENT_SOURCE_DIR}/Hardware/matrixkey
 )
 
 # Add project symbols (macros)
