@@ -34,6 +34,7 @@
 #include "matrixkey_app.h"
 #include "ch340_drv.h"
 #include "pcf8574_drv.h"
+#include "stm32flash_drv.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -115,8 +116,21 @@ int main(void)
   // char password[100];
   // uint8_t data=0xF0;
   // s_Key3x4_t key;
-
-
+  // uint32_t add = 0x08000000;
+  // printf("Word 0x%08lX\r\n",Stm32flash_Readword(add));
+  // printf("HalfWord 0x%04lX\r\n",Stm32flash_Readhalfword(add));
+  // printf("Byte 0x%02lX\r\n",Stm32flash_Readbyte(add));
+  // char pData[4] = "ABC";
+  // char pData2[4]={0};
+  // Stm32flash_WritePage(0x0800FC00U,(uint32_t *)pData,4);
+  // Stm32flash_ReadData(0x0800FC00U,(uint32_t *)pData2,4);
+  // // printf("Word 0x%08lX\r\n",Stm32flash_Readword(0x0800FC00U));
+  // // printf("Word 0x%08lX\r\n",Stm32flash_Readword(0x0800FC00U+4));
+  // // printf("Word 0x%08lX\r\n",Stm32flash_Readword(0x0800FC00U+8));
+  // printf("PWD=%s\r\n",(char *)pData2);
+  //
+  // Matrix_Save_PWD();
+  // Matrix_Get_PWD();
   while (1)
   {
 

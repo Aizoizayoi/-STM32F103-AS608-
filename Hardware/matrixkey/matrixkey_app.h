@@ -30,4 +30,7 @@ s_matrix_evt Matrix_GetEvt(char *password);
 HAL_StatusTypeDef matrix_pwd_verify(char *password,uint8_t len);
 void Matrix_PWD_Change_Start(void);
 uint8_t Matrix_PWD_Change_IsBusy(void);
+
+HAL_StatusTypeDef Matrix_Save_PWD();
+HAL_StatusTypeDef Matrix_Get_PWD();
 #endif //STM32_FINGERPRINT_PASSWORD_LOCK_MATRIXKEY_APP_H

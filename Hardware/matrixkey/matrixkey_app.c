@@ -8,6 +8,9 @@
 
 #include "ch340_drv.h"
 #include "pcf8574_drv.h"
+#include "stm32flash_drv.h"
+
+
 
 /* 串口改密步骤 */
 typedef enum
@@ -24,7 +27,19 @@ static s_pwd_change s_pwd_step=PWD_CHANGE_IDLE;
 static uint8_t s_pwd_retry=PWD_CHANGE_RETRY;
 static uint8_t s_pwd_wait_idle = 0U;
 static char current_password[MATRIXKEY_BUF_MAX]="123456";
+ #define STM32_FLASH_ADD 0x0800FC00U
 
+HAL_StatusTypeDef Matrix_Save_PWD()
+{
+    return Stm32flash_WritePage(STM32_FLASH_ADD,(uint32_t *)current_password,MATRIXKEY_PWD_LEN+1);
+}
+
+HAL_StatusTypeDef Matrix_Get_PWD()
+{
+    Stm32flash_ReadData(STM32_FLASH_ADD,(uint32_t *)current_password,MATRIXKEY_PWD_LEN+1);
+    printf("Current password:%s\r\n",current_password);
+    return HAL_OK;
+}
 
 HAL_StatusTypeDef Matrix_PWD_Verify(char *pwd, const uint16_t len)
 {
@@ -60,7 +75,6 @@ uint8_t Matrix_PWD_Change_IsBusy(void)
 
 void Matrix_PWD_Change_Start()
 {
-    printf("现在的密码是:%s\r\n",current_password);
     s_pwd_wait_idle=1;
     s_pwd_retry=PWD_CHANGE_RETRY;
     s_pwd_step=PWD_CHANGE_OLDVRF;
@@ -84,7 +98,7 @@ HAL_StatusTypeDef Matrix_PWD_Change(void)
     static char pwd_buf2[MATRIXKEY_BUF_MAX];
     ch340_rxsta_t read_status;
 
-    read_status = CH340_ReadStr(sl_string, CH340_RX_SIZE);
+    read_status = CH340_ReadStr((uint8_t *)sl_string, CH340_RX_SIZE);
     //无用处，防御性检测
     if (s_pwd_step==PWD_CHANGE_IDLE)
         return HAL_OK;
@@ -127,7 +141,7 @@ HAL_StatusTypeDef Matrix_PWD_Change(void)
         }
         s_pwd_retry=PWD_CHANGE_RETRY;
         s_pwd_step=PWD_CHANGE_NEWENTER;
-        printf("请输入新密码\r\n");
+        printf("Please enter a new password\r\n");
         return HAL_BUSY;
     case PWD_CHANGE_NEWENTER:
         strcpy(pwd_buf,sl_string);
@@ -145,7 +159,7 @@ HAL_StatusTypeDef Matrix_PWD_Change(void)
             return HAL_BUSY;
         }
         memset(sl_string, 0, sizeof(sl_string));
-        printf("请再次输入新密码\r\n");
+        printf("Please re-enter the new password\r\n");
         s_pwd_retry=PWD_CHANGE_RETRY;
         s_pwd_step=PWD_CHANGE_NEWENTER2;
         return HAL_BUSY;
@@ -166,10 +180,11 @@ HAL_StatusTypeDef Matrix_PWD_Change(void)
             printf("Please input the new password:\r\n");
             return HAL_BUSY;
         }
-        printf("密码修改成功\r\n");
+
+        printf("Password change Password changed successfully\r\n");
         strcpy(current_password,pwd_buf2);
+        Matrix_Save_PWD();
         Matrix_PWD_Change_Reset();
-        printf("新的密码是:%s\r\n",current_password);
         return HAL_OK;
         break;
     default:
@@ -223,7 +238,7 @@ void Matrix_Input_Reset()
 
 s_matrix_evt Matrix_GetEvt(char *password)
 {
-    uint8_t choice[10];
+
 
     s_Key3x4_t key;
     char ch;        /* 数字键对应的字符 '0'~'9' */

@@ -113,6 +113,7 @@ void lock_app(void)
     //展示菜单
     if (s_show_menu_flag==0)
     {
+        Matrix_Get_PWD();
         s_show_menu_flag=1;
         LockApp_ShowMenu();
     }
