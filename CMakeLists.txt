@@ -50,6 +50,8 @@ add_executable(${CMAKE_PROJECT_NAME}
         Hardware/matrixkey/matrixkey_app.h
         Hardware/matrixkey/pcf8574_drv.c
         Hardware/matrixkey/pcf8574_drv.h
+        Hardware/lockapp/lock_app.c
+        Hardware/lockapp/lock_app.h
 )
 
 # Add STM32CubeMX generated sources
@@ -72,6 +74,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/Hardware/fingerprint
         ${CMAKE_CURRENT_SOURCE_DIR}/Hardware/ttl2usb
         ${CMAKE_CURRENT_SOURCE_DIR}/Hardware/matrixkey
+        ${CMAKE_CURRENT_SOURCE_DIR}/Hardware/lockapp
 )
 
 # Add project symbols (macros)

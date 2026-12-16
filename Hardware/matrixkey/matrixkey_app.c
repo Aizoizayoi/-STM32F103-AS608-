@@ -1,137 +1,278 @@
 //
 // Created by Administrator on 2026/12/7.
 //
-
+#include "stm32f1xx_hal.h"
 #include "matrixkey_app.h"
 #include <stdio.h>
 #include <string.h>
 
-#define MATRIXKEY_ENTER '\0'		//确认键、结束符
-#define MATRIXKEY_BACKSPACE 0x3C        // '<' 退位键
-#define MATRIXKEY_BAD '?'           //报错
+#include "ch340_drv.h"
+#include "pcf8574_drv.h"
 
-//仅限1-9；超出的部分是特殊字符
-//ascii码40-56部分
-
-/**
-  * @brief  将整形按键码转换成字符
-  * @param  ch 转换后的字符
-  * @retval pcf8574_sta_t
-  */
-pcf8574_sta_t MatrixKey_ReadChar(char *ch)
+/* 串口改密步骤 */
+typedef enum
 {
-    uint8_t get_key=0;  //按键序号
-    if(!PCF8574_Get_KeyNumber(&get_key))  //序号获取成功
-    {
-        *ch=get_key+'0';        //转换成ascii码
-        return PCF8574_OK;
-    }
-    *ch='?';        //序号获取失败，ch赋值'？'表示错误
-    return PCF8574_ERR;
+    PWD_CHANGE_IDLE = 0,     /* 空闲，未在改密 */
+    PWD_CHANGE_OLDVRF,       /* 校验旧密码 */
+    PWD_CHANGE_NEWENTER,     /* 输入新密码第一次 */
+    PWD_CHANGE_NEWENTER2,    /* 输入新密码第二次确认 */
+} s_pwd_change;
+
+
+
+static s_pwd_change s_pwd_step=PWD_CHANGE_IDLE;
+static uint8_t s_pwd_retry=PWD_CHANGE_RETRY;
+static uint8_t s_pwd_wait_idle = 0U;
+static char current_password[MATRIXKEY_BUF_MAX]="123456";
+
+
+HAL_StatusTypeDef Matrix_PWD_Verify(char *pwd, const uint16_t len)
+{
+    if (strcmp(pwd,current_password)!=0)
+        return HAL_ERROR;
+    return HAL_OK;
 }
 
-/**
-  * @brief 获取串口输入的密码
-  * @param pwd 密码
-  * @param pwd_len 密码长度
-  * @retval pcf8574_sta_t
-  * @note S1-S9映射1-9，S10映射0，S16映射‘#’，确认输入
-  */
-pcf8574_sta_t MatrixKey_ReadPwd(uint8_t *pwd, const uint8_t pwd_len)
+
+HAL_StatusTypeDef Matrix_String_Verify(const char *string, const uint16_t len)
 {
-    uint8_t get_key=0;      //按键
-    uint8_t  map_num=0;     //按键映射
-    pcf8574_sta_t rs_state=PCF8574_BUSY;		//返回状态
-    static uint8_t rx_buf[MATRIXKEY_BUF_MAX]={0};   //密码缓冲
-    static uint8_t cur_len=0;       //密码下标
+    //第几位字符
 
-    if(!PCF8574_Get_KeyNumber(&get_key))      //获取按键整形序号
+    if (string == NULL  || string[0] == '\0' || len==0)		//判断传入的指针非空或是否字符串内容为空
+        return HAL_ERROR;												//返还ERR
+
+    for (uint16_t i = 0; string[i] != '\0'; i++)					//提取每一位字符进行转换
     {
-        map_num=MatrixKey_MapDigit(get_key);    //按键映射
-        if (map_num==MATRIXKEY_BACKSPACE)
-        {
-            cur_len--;
-            return PCF8574_OK;
-        }
-        if(map_num<='9' && map_num>='0')        //数字字符合法
-        {
-            rx_buf[cur_len]=map_num;             //将字符存入密码缓冲区
-            printf("curlen=%d,map_num=%c\r\n",cur_len,map_num);
-            if(cur_len>=pwd_len)            //密码超出长度范围
-            {
-                printf("pws out of length range.try again\r\n");
-                rs_state= PCF8574_ERR;
-            }
-            rs_state = PCF8574_BUSY;
-        }
-        else if(map_num==MATRIXKEY_ENTER)   //结束符按下
-        {
+        if (string[i] < '0' || string[i] > '9'			)//非数字字符为非法字符
+            return HAL_ERROR;							//返还ERR
 
-            printf("curlen=%d,map_num=%c\r\n",cur_len,map_num);
-            if(cur_len==pwd_len)    //输入的密码符合长度
-            {
-                strncpy((char *)pwd, (const char *)rx_buf, pwd_len);   //转存密码
-                pwd[pwd_len]='\0';  //添加字符串结束符
-                rs_state = PCF8574_OK;
-            }
-            else
-            {
-                printf("wrong password. try again\r\n");
-                rs_state= PCF8574_ERR;
-            }
-
-        }
-        else    //非法字符
-        {
-            printf("illegal key. try again\r\n");
-            rs_state= PCF8574_ERR;
-        }
-        cur_len++;  //密码长度+1
     }
-
-    if(rs_state!= PCF8574_BUSY)            //密码接收完或密码错误
-    {
-        memset(rx_buf,0,sizeof(rx_buf));				//清空rx_buf缓冲区数据
-        cur_len=0;
-    }
-
-    return rs_state;    //返还结果
+    if (strlen(string)!=len)
+        return HAL_ERROR;
+    return HAL_OK;
 }
 
-/**
-  * @brief  4*4矩阵转3*4密码锁按键映射。1-9，0，退位键、确认键
-  * @param  key
-  * @retval 按键映射符
-  */
-uint8_t MatrixKey_MapDigit(uint8_t key)
+uint8_t Matrix_PWD_Change_IsBusy(void)
+{
+    return (s_pwd_step != PWD_CHANGE_IDLE) ? 1U : 0U;
+}
+
+
+void Matrix_PWD_Change_Start()
+{
+    printf("现在的密码是:%s\r\n",current_password);
+    s_pwd_wait_idle=1;
+    s_pwd_retry=PWD_CHANGE_RETRY;
+    s_pwd_step=PWD_CHANGE_OLDVRF;
+    printf("\r\n======== Change Password ========\r\n");
+    printf("Please input the old password:\r\n");
+}
+
+
+void Matrix_PWD_Change_Reset()
+{
+    s_pwd_wait_idle=0;
+    s_pwd_retry=PWD_CHANGE_RETRY;
+    s_pwd_step=PWD_CHANGE_IDLE;
+}
+
+HAL_StatusTypeDef Matrix_PWD_Change(void)
+{
+    char sl_string[MATRIXKEY_BUF_MAX];
+    char old_pwd[MATRIXKEY_BUF_MAX];
+    static char pwd_buf[MATRIXKEY_BUF_MAX];
+    static char pwd_buf2[MATRIXKEY_BUF_MAX];
+    ch340_rxsta_t read_status;
+
+    read_status = CH340_ReadStr(sl_string, CH340_RX_SIZE);
+    //无用处，防御性检测
+    if (s_pwd_step==PWD_CHANGE_IDLE)
+        return HAL_OK;
+
+    //清除残留帧
+    if (s_pwd_wait_idle!=0)
+    {
+        if (read_status==CH340_RX_NO_DATA)
+            s_pwd_wait_idle=0;
+        return HAL_BUSY;
+    }
+
+
+    if(read_status==CH340_RX_NO_DATA)  //等待输入
+        return HAL_BUSY;
+
+    if (read_status!=CH340_RX_OK)  //接收异常，重新接收
+    {
+        Matrix_PWD_Change_Reset();
+        return HAL_ERROR;
+    }
+
+    printf("Received.\r\n");
+    switch (s_pwd_step)
+    {
+    case PWD_CHANGE_OLDVRF:
+        strcpy(old_pwd,sl_string);
+        if (strcmp(old_pwd,current_password)!=0)
+        {
+            if (!s_pwd_retry)
+            {
+                printf("Wrong too many times, back to menu.\r\n");
+                Matrix_PWD_Change_Reset();
+                return HAL_ERROR;
+            }
+            s_pwd_retry--;
+            printf("Wrong old password, please try again, last %d times\r\n", s_pwd_retry);
+            printf("Please input the old password:\r\n");
+            return HAL_BUSY;
+        }
+        s_pwd_retry=PWD_CHANGE_RETRY;
+        s_pwd_step=PWD_CHANGE_NEWENTER;
+        printf("请输入新密码\r\n");
+        return HAL_BUSY;
+    case PWD_CHANGE_NEWENTER:
+        strcpy(pwd_buf,sl_string);
+        if (Matrix_String_Verify(pwd_buf,MATRIXKEY_PWD_LEN)!=HAL_OK)
+        {
+            if (!s_pwd_retry)
+            {
+                printf("Wrong too many times, back to menu.\r\n");
+                Matrix_PWD_Change_Reset();
+                return HAL_ERROR;
+            }
+            s_pwd_retry--;
+            printf("Wrong new password, please try again, last %d times\r\n", s_pwd_retry);
+            printf("Please input the new password again:\r\n");
+            return HAL_BUSY;
+        }
+        memset(sl_string, 0, sizeof(sl_string));
+        printf("请再次输入新密码\r\n");
+        s_pwd_retry=PWD_CHANGE_RETRY;
+        s_pwd_step=PWD_CHANGE_NEWENTER2;
+        return HAL_BUSY;
+    case PWD_CHANGE_NEWENTER2:
+        strcpy(pwd_buf2,sl_string);
+        if (Matrix_String_Verify(pwd_buf2,MATRIXKEY_PWD_LEN)!=HAL_OK || strcmp(pwd_buf,pwd_buf2)!=0)
+        {
+            if (!s_pwd_retry)
+            {
+                printf("Wrong too many times, back to menu.\r\n");
+                Matrix_PWD_Change_Reset();
+                return HAL_ERROR;
+            }
+            s_pwd_retry--;
+            printf("New passwords do not match, please try again, last %d times\r\n", s_pwd_retry);
+            memset(sl_string, 0, sizeof(sl_string));
+            s_pwd_step=PWD_CHANGE_NEWENTER;
+            printf("Please input the new password:\r\n");
+            return HAL_BUSY;
+        }
+        printf("密码修改成功\r\n");
+        strcpy(current_password,pwd_buf2);
+        Matrix_PWD_Change_Reset();
+        printf("新的密码是:%s\r\n",current_password);
+        return HAL_OK;
+        break;
+    default:
+        Matrix_PWD_Change_Reset();
+        return HAL_ERROR;
+    }
+}
+
+
+HAL_StatusTypeDef matrix_pwd_verify(char *password,uint8_t len)
+{
+    if (password==NULL || len==0)
+        return HAL_ERROR;
+
+    if (strlen(password)!=len)
+        return HAL_ERROR;
+
+    if (strcmp(password,current_password)==0)
+        return HAL_OK;
+
+    memset(password,0,strlen(password));
+    return HAL_ERROR;
+}
+
+char Matrix_KeyToChar(s_Key3x4_t key)
 {
     switch (key)
     {
-    case 1:
-        return 1+'0';
-    case 2:
-        return 2+'0';
-    case 3:
-        return 3+'0';
-    case 5:
-        return 4+'0';
-    case 6:
-        return 5+'0';
-    case 7:
-        return 6+'0';
-    case 9:
-        return 7+'0';
-    case 10:
-        return 8+'0';
-    case 11:
-        return 9+'0';
-    case 13:
-        return MATRIXKEY_BACKSPACE;
-    case 14:
-        return 0+'0';
-    case 15:
-        return MATRIXKEY_ENTER;
-    default:
-        return MATRIXKEY_BAD;
+    case KEY34_0: return '0';
+    case KEY34_1: return '1';
+    case KEY34_2: return '2';
+    case KEY34_3: return '3';
+    case KEY34_4: return '4';
+    case KEY34_5: return '5';
+    case KEY34_6: return '6';
+    case KEY34_7: return '7';
+    case KEY34_8: return '8';
+    case KEY34_9: return '9';
+    default:      return '\0';
     }
 }
+static uint8_t s_pwd_input_len=0;
+static uint8_t s_full_tips_shown=0;
+
+void Matrix_Input_Reset()
+{
+    s_pwd_input_len = 0;
+    s_full_tips_shown = 0U;
+}
+
+
+s_matrix_evt Matrix_GetEvt(char *password)
+{
+    uint8_t choice[10];
+
+    s_Key3x4_t key;
+    char ch;        /* 数字键对应的字符 '0'~'9' */
+
+    if (password == NULL)
+        return MATRIX_EVT_IDLE;
+
+    key = PCF8574_Keypad3x4_Receive();
+    if (key==KEY34_NONE)
+        return MATRIX_EVT_IDLE;
+
+    ch=Matrix_KeyToChar(key);
+
+    if (key==KEY34_ENTER)
+    {
+        password[s_pwd_input_len]='\0';
+        s_pwd_input_len=0;
+        s_full_tips_shown=0;
+        printf("Password Enter: %s\r\n", password);
+        return MATRIX_EVT_ENTER;
+    }
+
+
+    if (key==KEY34_BACKSPACE)
+    {
+        if (s_pwd_input_len>0)
+            s_pwd_input_len--;
+        s_full_tips_shown=0;
+        password[s_pwd_input_len]='\0';
+        printf("Password: %s\r\n", password);
+        return MATRIX_EVT_BACKSPACE;
+    }
+
+    if (s_pwd_input_len>=MATRIXKEY_PWD_LEN)
+    {
+        if (s_full_tips_shown==0)
+        {
+            s_full_tips_shown=1;
+            printf("Password full (%u digits), press Enter.\r\n",
+                   (unsigned)MATRIXKEY_PWD_LEN);
+        }
+        return MATRIX_EVT_DIGIT;
+    }
+
+
+    password[s_pwd_input_len++] = ch;
+    password[s_pwd_input_len] = '\0';
+    printf("Password: %s\r\n", password);
+    return MATRIX_EVT_DIGIT;
+
+}
+

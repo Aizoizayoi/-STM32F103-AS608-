@@ -4,21 +4,28 @@
 
 #ifndef STM32_FINGERPRINT_PASSWORD_LOCK_PCF8574_DRV_H
 #define STM32_FINGERPRINT_PASSWORD_LOCK_PCF8574_DRV_H
-#include <stdint.h>
 
-/* 7 位地址 0x20，HAL 发送时左移 1 位 */
-#define PCF8574_ADDR    (0x20U << 1)
+#include <stdint.h>
 
 typedef enum
 {
-	PCF8574_OK = 0x00U,
-	PCF8574_ERR,
-	PCF8574_BUSY,
-	PCF8574_TIMEOUT
-} pcf8574_sta_t;
+    KEY34_NONE = 0,
+    KEY34_0,
+    KEY34_1,
+    KEY34_2,
+    KEY34_3,
+    KEY34_4,
+    KEY34_5,
+    KEY34_6,
+    KEY34_7,
+    KEY34_8,
+    KEY34_9,
+    KEY34_BACKSPACE, /* 回退键 */
+    KEY34_ENTER      /* Enter 键 */
 
-pcf8574_sta_t PCF8574_Get_KeyNumber(uint8_t *key);
-pcf8574_sta_t PCF8574_Get_KeyAck(uint8_t *key_byte);
-uint8_t Get_pcf8574_int_flag(void);
-void Set_pcf8574_int_flag(uint8_t arm);
+} s_Key3x4_t;
+
+uint8_t PCF8574_Keypad_Receive(void);
+s_Key3x4_t PCF8574_Keypad3x4_Receive(void);
+
 #endif

@@ -21,36 +21,12 @@
 
 #include "matrixkey_app.h"
 
-static finger_menu_t s_menu = FINGER_MENU_START;		//状态机状态
+
 static uint32_t s_press_tick;							//唤醒指纹匹配模式下，用于消抖的按压时间
 static uint8_t s_press_start_flag;						//唤醒指纹匹配模式下，用于消抖的开始按压标识符
 static finger_map_t s_finger_map[FINGER_MAP_LIMIT];		//储存指纹id、名称及使用状态信息的指纹映射表项
 
-/**
-  * @brief  把模块确认码以字符串的形式打到调试串口
-  * @param  ack as608返还的确认码
-  * @retval None
-  */
-static void Fingerprint_PrintAck(as608_ack_t ack)
-{
-	printf("%s\r\n", AS608_AckStr(ack));
-}
-
-/**
-  * @brief  显示选项菜单
-  * @return None
-  */
-static void Fingerprint_Menu_ShowMenu(void)
-{
-	printf("-------- Menu Start --------\r\n");
-	printf("1.Fingerprint Enter.\r\n");
-	printf("2.Fingerprint Match.\r\n");
-	printf("3.Fingerprint Delete.\r\n");
-	printf("4.Fingerprint Review.\r\n");
-	printf("5.Clear all fingerprints.\r\n");
-	printf("-------- Menu End --------\r\n");
-}
-
+#define FINGERPRINT 0
 /**
   * @brief  数字数组字符串转换为数字
   * @param  string 串口接收的字符串
@@ -61,7 +37,7 @@ static void Fingerprint_Menu_ShowMenu(void)
   */
 
 static finger_result_t Fingerprint_ChoiceNum(const uint8_t *string, uint16_t *int_number,
-                                             const uint16_t max_num, uint16_t min_num)
+											 const uint16_t max_num, uint16_t min_num)
 {
 	//第几位字符
 	uint16_t num = 0;			//转换后的整形
@@ -75,33 +51,26 @@ static finger_result_t Fingerprint_ChoiceNum(const uint8_t *string, uint16_t *in
 			return FINGER_ERR;							//返还ERR
 
 		num = (uint16_t)(num * 10u + (uint16_t)(string[i] - '0'));		//每位字符减去'0'即为他们自身的十六进制，转换一位后乘10以进位
-		if (num > max_num)//判断转换后的数字是否超出允许范围
+		if (num > max_num || num<1)//判断转换后的数字是否超出允许范围
 			return FINGER_OVERFLOW;//返还 OVERFLOW
 	}
 	*int_number = num;										//将得到的结构传回给int_number
 	return FINGER_OK;										//返还 OK
 }
 
-/**
-  * @brief 对接收到的字符串进行合法性判断
-  * @param string 字符串
-  * @param string_length 字符串长度
-  * @retval finger_result_t
-  */
-static finger_result_t Fingerprint_ReadStr(const uint8_t *string, const uint16_t string_length)
-{
-	if (string == NULL || string_length < 2U || string[0] == '\0')		//判断字符串是否指针为空或字符串长度小于2(包含结束符，字符串长至少为2)或字符串无内容
-		return FINGER_ERR;								//返还 ERR
 
-	for (uint16_t i = 0; string[i] != '\0'; i++)		//读取每一位字符
-	{
-		if (string[i] < 0x20U || string[i] > 0x7EU)		//判断是否超出可打印字符范围
-			return FINGER_ERR;							//返还 ERR
-		if ((uint16_t)(i + 1U) >= string_length)		//判断字符是否超出长度限制
-			return FINGER_OVERFLOW;						//返还 ERR
-	}
-	return FINGER_OK;
+/**
+  * @brief  把模块确认码以字符串的形式打到调试串口
+  * @param  ack as608返还的确认码
+  * @retval None
+  */
+static void Fingerprint_PrintAck(as608_ack_t ack)
+{
+	printf("%s\r\n", AS608_AckStr(ack));
 }
+
+
+
 /**
   * @brief 指纹录入失败重试的标志位更新
   * @param get_image_retry	指纹识别已尝试次数
@@ -484,7 +453,7 @@ void Fingerprint_Menu_Clear(void)
   * @brief 指纹唤醒。在感应器上放手指纹即开始搜索指纹库进行匹配
   * @return None
   */
-finger_menu_t FingerPrint_Menu_Wakeup(void)
+HAL_StatusTypeDef FingerPrint_Menu_Wakeup(void)
 {
 	uint16_t page;		//指纹id
 	uint16_t match_score;	//匹配得分
@@ -494,7 +463,7 @@ finger_menu_t FingerPrint_Menu_Wakeup(void)
 	if (ack != AS608_ACK_OK)			//获取失败
 	{
 		printf("WAKEUP: Get Finger Print Fail. Return.\r\n");		//打印提示
-		return FINGER_MENU_START;
+		return HAL_ERROR;
 	}
 	else if (ack == AS608_ACK_OK)		//获取成功
 	{
@@ -502,7 +471,7 @@ finger_menu_t FingerPrint_Menu_Wakeup(void)
 		if (ack != AS608_ACK_OK)		//生成失败
 		{
 			printf("WAKEUP: Genchar Fail.Return.\r\n");		//打印提示
-			return FINGER_MENU_START;
+			return HAL_ERROR;
 		}
 		else if (ack == AS608_ACK_OK)	//生成成功
 		{
@@ -512,16 +481,43 @@ finger_menu_t FingerPrint_Menu_Wakeup(void)
 			{
 				printf("WAKEUP: Not Match.Search Result: ");
 				Fingerprint_PrintAck(ack);
+				return HAL_ERROR;
 			}
 			else if (ack == AS608_ACK_OK)	//查找成功，打印指纹在库中的id和匹配得分
 			{
 				const uint16_t page_id = page + 1;
 				printf("WAKEUP: Match. PageID=%u Score=%u\r\n", page_id, match_score);
+				return HAL_OK;
 			}
 		}
 	}
-	return FINGER_MENU_START;
+	return HAL_ERROR;
 }
+
+
+
+
+/**
+  * @brief 对接收到的字符串进行合法性判断
+  * @param string 字符串
+  * @param string_length 字符串长度
+  * @retval finger_result_t
+  */
+static finger_result_t Fingerprint_ReadStr(const uint8_t *string, const uint16_t string_length)
+{
+	if (string == NULL || string_length < 2U || string[0] == '\0')		//判断字符串是否指针为空或字符串长度小于2(包含结束符，字符串长至少为2)或字符串无内容
+		return FINGER_ERR;								//返还 ERR
+
+	for (uint16_t i = 0; string[i] != '\0'; i++)		//读取每一位字符
+	{
+		if (string[i] < 0x20U || string[i] > 0x7EU)		//判断是否超出可打印字符范围
+			return FINGER_ERR;							//返还 ERR
+		if ((uint16_t)(i + 1U) >= string_length)		//判断字符是否超出长度限制
+			return FINGER_OVERFLOW;						//返还 ERR
+	}
+	return FINGER_OK;
+}
+
 /**
   * @brief 应用层的指纹录入，包含指纹名称输入、指纹录入、指纹映射表项更新
   * @retval finger_menu_t
@@ -539,7 +535,7 @@ static finger_menu_t FingerPrint_Menu_Enroll(void)
 	{
 		printf("ENROLL: Wrong too much times.return to start menu.\r\n");
 		sl_tick_start_flag = 0;//重置开始计时标志位
-		return FINGER_MENU_START;//回到指纹程序起始状态
+		return FINGER_MENU_HOME;
 	}
 
 	for (page = 0; page < FINGER_MAP_LIMIT; page++)//搜索指纹映射项表空置项
@@ -552,7 +548,7 @@ static finger_menu_t FingerPrint_Menu_Enroll(void)
 	{
 		printf("ENROLL:Fingerprint store filled.\r\n");//打印提示
 		sl_tick_start_flag = 0;//重置开始计时标志位
-		return FINGER_MENU_START;//回到指纹程序起始状态
+		return FINGER_MENU_HOME;
 	}
 
 	/*  指纹名输入  */
@@ -571,7 +567,7 @@ static finger_menu_t FingerPrint_Menu_Enroll(void)
 			printf("ENROLL:Input name timeout.Return to start menu.\r\n");//打印提示，超时返回菜单
 			sl_tick_start = 0;	//重置计时
 			sl_tick_start_flag = 0;//重置开始计时标志位
-			return FINGER_MENU_START;//回到指纹程序起始状态
+			return FINGER_MENU_HOME;
 		}
 		return FINGER_MENU_ENROLL;//回到指纹录入状态
 	}
@@ -587,6 +583,7 @@ static finger_menu_t FingerPrint_Menu_Enroll(void)
 	/*  指纹映射表项存入  */
 	if (Fingerprint_Enroll(page) == AS608_ACK_OK)		//指纹录入成功
 	{
+		printf("Enroll: Enroll page is:%d\r\n", page);
 		Fingerprint_Store_Fingerprint(page, name, 1);//将该指纹映射表项信息保存至flash
 	}
 	else//录入失败
@@ -595,7 +592,7 @@ static finger_menu_t FingerPrint_Menu_Enroll(void)
 	}
 
 	sl_tick_start_flag = 0;//重置开始计时标志位
-	return FINGER_MENU_START;//回到指纹程序起始状态
+	return FINGER_MENU_HOME;
 }
 
 /**
@@ -643,7 +640,7 @@ finger_menu_t Fingerprint_Menu_Delete(void)
 		printf("Delete:Timeout, return to menu.\r\n");	//打印提示
 		sl_delete_tick_start_flag = 0;//重置计时开始标志位
 		sl_delete_tick_start = 0;//重置计时
-		return FINGER_MENU_START;//回到状态机起始置位状态
+		Fingerprint_UI_ToHome();
 	}
 
 	const ch340_rxsta_t read_status = CH340_ReadStr(sl_delete_string, sizeof(sl_delete_string));//接收串口输入，获取id
@@ -657,7 +654,7 @@ finger_menu_t Fingerprint_Menu_Delete(void)
 		{
 			sl_delete_tick_start_flag = 0;//重置计时开始标志位
 			sl_delete_tick_start = 0;//重置计时
-			return FINGER_MENU_START;//回到状态机起始置位状态
+			Fingerprint_UI_ToHome();
 		}
 		const uint8_t page = (uint8_t)(delete_page_id - 1U);	//页号等于id-1
 		if (page >= FINGER_MAP_LIMIT || s_finger_map[page].used == 0)//页号非法或该页未被使用
@@ -665,7 +662,7 @@ finger_menu_t Fingerprint_Menu_Delete(void)
 			printf("Delete: PageID=%d not found.\r\n", delete_page_id);//打印提示，无法找到该指纹
 			sl_delete_tick_start_flag = 0;//重置计时开始标志位
 			sl_delete_tick_start = 0;//重置计时
-			return FINGER_MENU_START;//回到状态机起始置位状态
+			Fingerprint_UI_ToHome();
 		}
 		/* 指纹存在 */
 		ack = AS608_DeleteChar(page, 1);	//删除指纹库中的该指纹
@@ -680,39 +677,13 @@ finger_menu_t Fingerprint_Menu_Delete(void)
 	}
 	sl_delete_tick_start_flag = 0;//重置计时开始标志位
 	sl_delete_tick_start = 0;//重置计时
-	return FINGER_MENU_START;//回到状态机起始置位状态
+	return FINGER_MENU_HOME;
 }
 
-static const char realpwd[7]="123456";
 
-/**
-  * @brief  指纹系统UI
-  * @return None
-  * @note 部分功能封装，唤醒识别无法封装，在UI内部
-  */
-void Fingerprint_UI(void)
+s_fp_evt Fingerprint_GetWakeup_Evt(void)
 {
-	static uint8_t sl_string[CH340_RX_SIZE];	//接收串口输入
 	static uint32_t sl_release_tick;//抬手时间，用于消抖
-	uint16_t choice = 0;//选项
-
-
-
-	uint8_t pwd[100];
-	const uint8_t pwd_len=6;
-	MatrixKey_ReadPwd(pwd, pwd_len);
-
-	if (strcmp(realpwd,(const char *)pwd)==0)
-	{
-		printf("PWD=%s,Door Open\r\n",(const char *)pwd);
-	}
-
-	AS608_GetFPMap(s_finger_map);	//获取最新的指纹映射表信息
-	/*-------- 矩阵按键唤醒 ------*/
-	if (Get_pcf8574_int_flag()==1)
-	{
-		Set_pcf8574_int_flag(0);
-	}
 
 	/*-------- 指纹唤醒放手消抖 ------*/
 	/* Get_finger_arm和Set_finger_arm分别读取和设置finger_arm的状态，用于锁定放手、抬手状态。
@@ -726,74 +697,88 @@ void Fingerprint_UI(void)
 			AS608_Wakeup_Status = AS608_IT_SLEEP;	//置状态为睡眠
 			s_press_tick = 0;//按压时间重置
 			s_press_start_flag = 0;//按压标志位重置为未开始按压
-			return;//返还
+			return FP_EVT_IDLE;//返还
 		}
 		if (s_press_start_flag == 0)//初次按压
 		{
 			s_press_tick = HAL_GetTick();//开始计时
 			s_press_start_flag = 1;//按压已开始
-			return;
+			return FP_EVT_IDLE;
 		}
 		if (HAL_GetTick() - s_press_tick < WAKEUP_FINGERPRESS_TIMEOUT)//按压时间小于3ms
-			return;//返回，循环检查
+			return FP_EVT_IDLE;//返回，循环检查
 		//按压持续3ms，判定为正常按压而非噪音或抖动导致的误触
 		Set_finger_arm(0);//设置状态为按压状态，不允许新的信号
-		s_menu = FingerPrint_Menu_Wakeup();//执行唤醒后的指纹匹配
 
+		if (FingerPrint_Menu_Wakeup() == HAL_OK)
+		{
+			AS608_Wakeup_Status = AS608_IT_SLEEP;	//置状态为睡眠
+			s_press_tick = 0;//按压时间重置
+			s_press_start_flag = 0;//按压标志位重置为未开始按压
 
-		AS608_Wakeup_Status = AS608_IT_SLEEP;	//置状态为睡眠
-		s_press_tick = 0;//按压时间重置
-		s_press_start_flag = 0;//按压标志位重置为未开始按压
-		return;
+			return FP_EVT_MATCH;
+		}
+		AS608_Wakeup_Status = AS608_IT_SLEEP;
+		return FP_EVT_NOMATCH;
+
 	}
 
 	/*-------- 指纹唤醒抬手消抖 ------*/
-	if (Get_finger_arm() == 0 && s_menu != FINGER_MENU_WAKEUP)	//为按压状态且状态机状态非唤醒状态，说明已执行完唤醒匹配
+	if (Get_finger_arm() == 0 && AS608_Wakeup_Status==AS608_IT_SLEEP )	//为按压状态且状态机状态非唤醒状态，说明已执行完唤醒匹配
 	{
 		if (HAL_GPIO_ReadPin(GPIOB, AS608_INT_Pin) == GPIO_PIN_SET)//若唤醒接口INT为高电平，说明手指还未抬起
 			sl_release_tick = HAL_GetTick();//更新计时
 		else if (HAL_GetTick() - sl_release_tick >= WAKEUP_FINGERLOOSEN_TIMEOUT)//INT为低电平，低电平保持1ms则判定为抬手
 			Set_finger_arm(1);//重置标志位，重新接收新的唤醒
-		return;
+		return FP_EVT_IDLE;
+	}
+	return FP_EVT_IDLE;
+}
+
+
+static finger_menu_t s_fp_ui_menu = FINGER_MENU_HOME;		//状态机状态
+uint8_t Fingerprint_UI_IsBusy(void)
+{
+	return ((s_fp_ui_menu!=FINGER_MENU_HOME)?1U:0U);
+}
+
+void Fingerprint_UI_ToHome(void)
+{
+	s_fp_ui_menu=FINGER_MENU_HOME;
+}
+/**
+  * @brief  指纹系统UI
+  * @return None
+  * @note 部分功能封装，唤醒识别无法封装，在UI内部
+  */
+void Fingerprint_UI(ch340_rxsta_t read_status,uint8_t *receive_char)
+{
+	uint16_t choice = 0;//选项
+	static finger_result_t choice_state;
+	static uint8_t power_on=0;
+
+	if (power_on==0)
+	{
+		power_on=1;
+		AS608_GetFPMap(s_finger_map);	//获取最新的指纹映射表信息
 	}
 
 	/*-------- 主菜单UI ------*/
-	switch (s_menu)
+	switch (s_fp_ui_menu)
 	{
-	case FINGER_MENU_WAKEUP:	//唤醒状态
-		{
-			s_menu = FingerPrint_Menu_Wakeup();
-			break;
-		}
-	case FINGER_MENU_START:		//显示主菜单状态
-		{
-			Fingerprint_Menu_ShowMenu();//打印菜单
-			AS608_Wakeup_Status = AS608_IT_SLEEP;
-
-			s_menu = FINGER_MENU_HOME;
-			break;
-		}
 	case FINGER_MENU_HOME:		//主菜单
 		{
-			if (AS608_Wakeup_Status == AS608_IT_WAKEUP)		//接收到唤醒信号
-			{
-				s_menu = FINGER_MENU_WAKEUP;//设置状态机状态为唤醒状态
-				return;
-			}
-
-			ch340_rxsta_t read_status = CH340_ReadStr(sl_string, CH340_RX_SIZE);		//接收串口发来的选项
 			if (read_status == CH340_RX_OK)//接收成功
 			{
-				const finger_result_t choice_state = Fingerprint_ChoiceNum(sl_string, &choice, FINGER_MENU_END,
-																	FINGER_MENU_START);//转换字符串为合法整形
+				 choice_state = Fingerprint_ChoiceNum(receive_char, &choice, 5,
+																	1);//转换字符串为合法整形
 				if (choice_state == FINGER_OK)//转换成功，选择合法
 				{
-					s_menu = (finger_menu_t)(choice + 1U);	//设置状态机状态为对应状态
+					s_fp_ui_menu = (finger_menu_t)(choice);	//设置状态机状态为对应状态
 				}
-				else if (choice_state == FINGER_OVERFLOW)//选项超出范围
+				else
 				{
-					printf("The Choice is between 1 and %d. Please input again.\r\n", FINGER_MENU_END);//打印提示
-					s_menu = FINGER_MENU_START;//设置状态机状态为唤显示主菜单状态
+					printf("The Choice is between 1 and 5. Please input again.\r\n");
 				}
 			}
 			else if (read_status != CH340_RX_NO_DATA)//接收异常
@@ -804,18 +789,18 @@ void Fingerprint_UI(void)
 		}
 	case FINGER_MENU_ENROLL://指纹录入状态
 		{
-			s_menu = FingerPrint_Menu_Enroll();
+			s_fp_ui_menu = FingerPrint_Menu_Enroll();
 			return;
 		}
 	case FINGER_MENU_MATCH://指纹匹配状态
 		{
 			Fingerprint_Menu_Match();
-			s_menu = FINGER_MENU_START;
+			Fingerprint_UI_ToHome();
 			return;
 		}
 	case FINGER_MENU_DELETE://指纹删除状态
 		{
-			s_menu = Fingerprint_Menu_Delete();
+			s_fp_ui_menu = Fingerprint_Menu_Delete();
 			return;
 		}
 	case FINGER_MENU_CLEAR://清除某一指纹信息状态
@@ -824,7 +809,7 @@ void Fingerprint_UI(void)
 			memset(s_finger_map, 0, sizeof(s_finger_map));//清除指纹映射列表的信息
 			printf("Clear: All fingerprints cleared.\r\n");//打印提示
 			AS608_StoreFPMap(s_finger_map);//将最新的指纹映射表信息保存到flash中
-			s_menu = FINGER_MENU_START; //状态机状态回到显示菜单
+			Fingerprint_UI_ToHome(); //状态机状态回到显示菜单
 			return;
 		}
 	case FINGER_MENU_LIST://显示指纹库、指纹库有效模板数和指纹映射表信息
@@ -834,17 +819,18 @@ void Fingerprint_UI(void)
 			Fingerprint_Menu_ShowFPList();	//显示指纹库
 			Fingerprint_Get_ValidTempletenum(&valid_n);//显示有效模板数和映射表
 			printf("ValidTempletenum=%d.\r\n", valid_n);//打印有效模板数
-			s_menu = FINGER_MENU_START;
+			Fingerprint_UI_ToHome();
 			return;
 		}
 	case FINGER_MENU_UPDATE://将指纹映射表更新到flash中
 		{
 			printf("FingerMap updated.\r\n");//打印提示
 			Fingerprint_Menu_UpdatedFPMap(s_finger_map);//更新映射表
-			s_menu = FINGER_MENU_START;
+			Fingerprint_UI_ToHome();
 			return;
 		}
 	default:
+		Fingerprint_UI_ToHome();
 		break;
 	}
 }

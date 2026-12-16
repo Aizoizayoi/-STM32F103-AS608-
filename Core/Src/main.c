@@ -29,9 +29,11 @@
 #include <stdio.h>
 #include <string.h>
 #include "ch340_drv.h"
+#include "lock_app.h"
 #include "fingerprint_app.h"
 #include "matrixkey_app.h"
 #include "ch340_drv.h"
+#include "pcf8574_drv.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -108,29 +110,19 @@ int main(void)
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
 
-
- // uint8_t line[4] = {0xFE, 0xFD, 0xFB, 0xF7};
- // uint8_t button_ack = 0xFF;
+  // uint8_t line[4] = {0xFE, 0xFD, 0xFB, 0xF7};
+  // uint8_t button_ack = 0xFF;
+  // char password[100];
+  // uint8_t data=0xF0;
+  // s_Key3x4_t key;
 
 
   while (1)
   {
 
-    //printf("Enter Your Password: ");
-    /* USER CODE END WHILE */
-    Fingerprint_UI();
-   // HAL_I2C_Master_Transmit(&hi2c2, PCF8574_ADDR, &line[1], 1, 10);
-   // HAL_I2C_Master_Receive(&hi2c2, PCF8574_ADDR, &button_ack, 1, 10);
-   // printf("%x\r\n",button_ack);
-   //MatrixKey_ReadPwd(pwd, pwd_len);
-
-    // if (strcmp(realpwd,(char *)pwd)==0)
-    // {
-    //   printf("PWD=%s\r\n",pwd);
-    // }
-    /* USER CODE BEGIN 3 */
+    lock_app();
   }
-  /* USER CODE END 3 */
+
 }
 
 /**

@@ -56,27 +56,35 @@ typedef enum
 /* 菜单状态。串口输入 N 后进入 FINGER_MENU_START 之后的第 N 项 */
 typedef enum
 {
-	FINGER_MENU_START = 0x00,   /* 打印主菜单 */
-	FINGER_MENU_HOME = 0x01,    /* 等待选择 */
-	FINGER_MENU_ENROLL = 0x02,  /* 录入 */
-	FINGER_MENU_MATCH = 0x03,   /* 比对 */
-	FINGER_MENU_DELETE = 0x04,  /* 按页号删除 */
-	FINGER_MENU_LIST = 0x05,    /* 查看已录入项 */
-	FINGER_MENU_CLEAR = 0x06,   /* 清空指纹库 */
-	FINGER_MENU_UPDATE = 0x07,  /* 把映射表写入记事本 */
-	FINGER_MENU_END = 0x08,     /* 退出 */
-	FINGER_MENU_WAKEUP = 0x09,  /* 触摸唤醒后的比对 */
+	FINGER_MENU_HOME = 0x00,    /* 等待选择 */
+	FINGER_MENU_ENROLL = 0x01,  /* 录入 */
+	FINGER_MENU_MATCH = 0x02,   /* 比对 */
+	FINGER_MENU_DELETE = 0x03,  /* 按页号删除 */
+	FINGER_MENU_LIST = 0x04,    /* 查看已录入项 */
+	FINGER_MENU_CLEAR = 0x05,   /* 清空指纹库 */
+	FINGER_MENU_UPDATE = 0x06,  /* 把映射表写入记事本 */
+	FINGER_MENU_END = 0x07,     /* 退出 */
+	FINGER_MENU_WAKEUP = 0x08,  /* 触摸唤醒后的比对 */
 	FINGER_MENU_COUNT           /* 状态个数 */
 } finger_menu_t;
 
+typedef enum
+{
+	FP_EVT_IDLE=0,
+	FP_EVT_MATCH,
+	FP_EVT_NOMATCH,
+	FP_EVT_ERR
+}s_fp_evt;
 
-void Fingerprint_UI(void);                             /* 周期调用的菜单与唤醒消抖 */
+
+void Fingerprint_UI(ch340_rxsta_t read_status,uint8_t *sl_string);                           /* 周期调用的菜单与唤醒消抖 */
+void Fingerprint_LockUI(finger_menu_t s_menu);
 
 void Fingerprint_OpenDoor(void);
 void Fingerprint_ReadIndexTable(void);                 /* 读取并打印模板索引表 */
 void Fingerprint_Menu_Match(void);                     /* 采集一枚指纹并搜索指纹库 */
 void Fingerprint_Menu_Clear(void);                     /* 清空模块指纹库 */
-finger_menu_t FingerPrint_Menu_Wakeup(void);           /* 唤醒后比对，完成后回到起始状态 */
+HAL_StatusTypeDef FingerPrint_Menu_Wakeup(void);        /* 唤醒后比对，完成后回到起始状态 */
 finger_menu_t Fingerprint_Menu_ShowFPList(void);       /* 打印已录入的映射表项 */
 finger_menu_t Fingerprint_Menu_Delete(void);           /* 按对外页号删除一枚指纹 */
 
@@ -85,6 +93,9 @@ as608_ack_t Fingerprint_Delete(uint16_t page_id, uint16_t count);
 void Fingerprint_Get_ValidTempletenum(uint16_t *valid_n); /* 读取有效模板个数 */
 as608_ack_t AS608_StoreFPMap(const finger_map_t *FPmap);  /* 把整张映射表写入记事本 */
 void AS608_GetFPMap(finger_map_t *FPmap);                 /* 从记事本读回整张映射表 */
+uint8_t Fingerprint_UI_IsBusy(void);
+void Fingerprint_UI_ToHome(void);
 
+s_fp_evt Fingerprint_GetWakeup_Evt(void);
 
 #endif //CUBEMX_TEMP_FINGERPRINT_APP_H

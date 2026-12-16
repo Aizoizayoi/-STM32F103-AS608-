@@ -5,105 +5,212 @@
 #include "pcf8574_drv.h"
 #include "usart_callback.h"
 #include "i2c.h"
+#include <stdint.h>
+#include <stdio.h>
 
-static uint8_t g_pcf8574_int_flag = 0;      //INT中断触发标志位
-static uint8_t PCF8574_KeyIndex(uint8_t rx);        //按键映射
+#define KEY_NONE 0xFFU
 
-pcf8574_sta_t PCF8574_Get_KeyAck(uint8_t *key_byte)
-{
-    uint8_t line[4] = {0xFE, 0xFD, 0xFB, 0xF7};     //激活列的指令
-    uint8_t key_ack = 0xFF; //接收读取到的按键信息
 
-    for(uint8_t i=0;i<4;i++)
-    {
-        if(HAL_I2C_Master_Transmit(&hi2c2, PCF8574_ADDR, &line[i], 1, 10)==HAL_OK &&
-             HAL_I2C_Master_Receive(&hi2c2, PCF8574_ADDR, &key_ack, 1, 10)==HAL_OK)
-        {
-            if((key_ack & 0xF0) !=0xF0)     //高4位不为F则说明有按键按下
-            {
-                *key_byte=key_ack;
-                return PCF8574_OK;
-            }
-        }
-    }
-    return PCF8574_ERR;
-}
 
+
+/*  P7  P6  P5  P4 | P3  P2  P1  P0  */
+/*  R4  R3  R2  R1 | C4  C3  C2  C1  */
+/*  行4 行3 行2  行1 | 列4 列3 列2  列1 */
+/* E 1110 | D 1101 | B 1011 | 7 0111*/
+
+static const uint8_t s_key_map[4][4] = {
+    { 1U,  2U,  3U,  4U},
+    { 5U,  6U,  7U,  8U},
+    { 9U, 10U, 11U, 12U},
+    {13U, 14U, 15U, 16U}
+};
+
+
+
+#define PCF8574_ADDR    (0x20U << 1)    //7 位地址 0x20，HAL 发送时左移 1 位
+#define KEY_NONE 0xFFU                  //无效按键值
 /**
-  * @brief  按键读取，并将映射的按键序号传递回去
-  * @param  key 按键的序号
-  * @retval pcf8574_sta_t
+  * @brief  空闲等待口线电平：列全部拉低(P0~P3=0)，行作输入上拉(P4~P7=1)
+  * @note   任一键按下会把对应行拉低，便于 INT 检测；扫描时再逐列拉低定位
   */
-pcf8574_sta_t PCF8574_Get_KeyNumber(uint8_t *key)
-{
-    static uint8_t key_held = 0;      // 0: 未按下, 1: 正在按住未松手
+#define KEY_IDLE_PORT_VAL     0xF0U
 
-    uint8_t key_ack = 0xFF; //接收读取到的按键信息
-    uint8_t init=0xF0;      //用于初始化列，按键按下就会拉低电平，然后触发引脚电平变化，所以关闭列要初始化为低电平
-    uint8_t cur_key= 0xFF;      //映射后的按键序号
+static volatile uint8_t s_pcf8574_int_flag = 0U;    //按键中断触发标志位，= 1：有按键中断待处理
 
-    if(g_pcf8574_int_flag==0)   //标志位未置位，未收到按键的数据
-        return PCF8574_BUSY;
-    g_pcf8574_int_flag=0;       //重置中断接收标志位，接收按键应答
 
-    if (PCF8574_Get_KeyAck(&key_ack)==PCF8574_OK)       //按键按下，接收到应答
-    {
-        cur_key=PCF8574_KeyIndex(key_ack);              //获取应答
-        HAL_I2C_Master_Transmit(&hi2c2, PCF8574_ADDR, &init, 1, 100);   //初始化串口
-    }
-
-    if(cur_key!=0xFF)       //得到按键映射若为合法数字
-    {
-        if(!key_held)       //初次按下按键
-        {
-            key_held=1;     //置标志位，按键已按下
-            *key=cur_key;   //传递按键映射序号
-            return PCF8574_OK;
-        }
-    }
-    key_held=0;
-    return PCF8574_ERR;
-}
-
-/**
-  * @brief  按键按下，INT发送低电平触发中断，触发中断标志位
-  */
 void PCF8574_GPIO_EXIT_Callback()
 {
-    g_pcf8574_int_flag = 1;//中断标志位
+    s_pcf8574_int_flag=1;
+}
+static HAL_StatusTypeDef PCF8574_WriteByte(uint8_t data)
+{
+    return HAL_I2C_Master_Transmit(&hi2c2,PCF8574_ADDR,&data,1,20);
 }
 
-uint8_t Get_pcf8574_int_flag(void)
+static HAL_StatusTypeDef PCF8574_ReceiveByte(uint8_t *p_data)
 {
-    return g_pcf8574_int_flag;
+    if (p_data==NULL)
+        return HAL_ERROR;
+    return HAL_I2C_Master_Receive(&hi2c2,PCF8574_ADDR,p_data,1,20);
 }
-void Set_pcf8574_int_flag(uint8_t arm)
+HAL_StatusTypeDef PCF8574_Keypad_EnterInterruptMode(void)
 {
-    g_pcf8574_int_flag = arm;
+    uint8_t port_val = 0U;
+    if (PCF8574_WriteByte(KEY_IDLE_PORT_VAL)!=HAL_OK)
+        return HAL_ERROR;
+    if (PCF8574_ReceiveByte(&port_val)!=HAL_OK)
+        return HAL_ERROR;
+    s_pcf8574_int_flag = 0U;
+    return HAL_OK;
 }
 
-/**
-  * @brief  按键数字映射
-  * @param  rx 按键按下后串口接收的数据
-  * @retval key 按键对应的整形数字
-  * @note 接收到的字节，高4位是行，低4位是列。行序为4321，列序为1234.比如 0x7E=0111 1110，即4行4列，第16个按键
-  */
-static uint8_t PCF8574_KeyIndex(const uint8_t rx)
+static uint8_t PCF8574_ScanMatrix(void)
 {
-    static const uint8_t row_codes[] = {0xE, 0xD, 0xB, 0x7};    //1行、2行、3行、4行
-    static const uint8_t col_codes[] = {0x7, 0xB, 0xD, 0xE};    //1列、2列、3列、4列
-    uint8_t row;
-    uint8_t col;
+    uint8_t row = 0U;
+    uint8_t col = 0U;
+    uint8_t port_val = 0U;
+    uint8_t detected_key = KEY_NONE;
+    uint8_t out_val = 0U;
 
-    for (row = 0; row < 4 && row_codes[row] != (rx >> 4); row++)        //比对成功后row即为第n-1行
+    for (col = 0U; col < 4U; col++)
     {
+        out_val= (uint8_t)(0xFFU & ~(1U<<col));
+
+        if (PCF8574_WriteByte(out_val)!=HAL_OK)
+        {
+            detected_key = KEY_NONE;
+            break;
+        }
+        if (PCF8574_ReceiveByte(&port_val)!=HAL_OK)
+        {
+            detected_key = KEY_NONE;
+            break;
+        }
+
+        for (row = 0U; row < 4U; row++)
+        {
+            if (((port_val & 1U<<(row+4U))==0))
+            {
+                detected_key=s_key_map[row][col];
+                break;
+            }
+        }
+        if (detected_key!=KEY_NONE)
+            break;
     }
-    for (col = 0; col < 4 && col_codes[col] != (rx & 0x0F); col++)      //比对成功后col即为第n-1列
+    (void)PCF8574_Keypad_EnterInterruptMode();
+
+    return detected_key;
+}
+
+#define KEY_SCAN_PERIOD_MS 20U
+#define KEY_DEBOUNCE_MS 20U
+#define KEY_RELEASE_CONFIRM 2U
+#define KEY_PRESS_LOCK_MS 180U
+uint8_t PCF8574_Keypad_Receive(void)
+{
+    static uint8_t s_waiting_release = 0U;    /* 1：已上报，正在等松手 */
+    static uint8_t s_release_cnt = 0U;        /* 连续扫到无键的次数 */
+    static uint32_t s_last_scan_tick = 0U;    /* 上次实际执行扫描的 tick */
+    static uint32_t s_lock_until = 0U;        /* 锁存截止时间，此前进不接受新键 */
+    static uint8_t s_keypad_inited = 0U;             /* 0：未完成初始化；1：已初始化 */
+
+    uint8_t curr_key = KEY_NONE; /* 本轮扫描结果 */
+    uint8_t need_scan = 0U;      /* 1：本周期需要执行一次矩阵扫描 */
+    uint32_t now;                /* 当前系统 tick */
+
+    if (s_keypad_inited==0)
     {
+        if (PCF8574_Keypad_EnterInterruptMode()!=HAL_OK)
+            return KEY_NONE;
+        s_keypad_inited=1;
+        s_last_scan_tick=HAL_GetTick();
+        return KEY_NONE;
     }
 
-    if (row == 4 || col == 4)   //超出范围
-        return 0xFF;
+    now=HAL_GetTick();
 
-    return row * 4 + col + 1;       // 序列=4*（行-1）+列
+    if (s_pcf8574_int_flag!=0)
+        need_scan = 1U;
+
+    if (HAL_GPIO_ReadPin(PCF8574_INT_GPIO_Port, PCF8574_INT_Pin)==GPIO_PIN_RESET)
+        need_scan = 1U;
+
+    if ((now-s_last_scan_tick)>=KEY_SCAN_PERIOD_MS)
+        need_scan = 1U;
+
+    if ( need_scan == 0)
+        return KEY_NONE;
+
+    if ((now-s_last_scan_tick)<KEY_DEBOUNCE_MS)
+        return KEY_NONE;
+
+
+    s_pcf8574_int_flag=0;
+    s_last_scan_tick=now;
+    curr_key = PCF8574_ScanMatrix();
+
+
+    if (s_waiting_release!=0)
+    {
+        if (curr_key==KEY_NONE)
+        {
+            s_release_cnt++;
+            if (s_release_cnt>=KEY_RELEASE_CONFIRM)
+            {
+                s_waiting_release=0;
+                s_release_cnt=0;
+            }
+        }
+        else
+        {
+            s_release_cnt=0;
+        }
+        return KEY_NONE;
+    }
+
+    if ((int32_t)now-s_lock_until<0)
+        return KEY_NONE;
+
+    if (curr_key==KEY_NONE)
+        return KEY_NONE;
+
+
+    s_waiting_release=1;
+    s_lock_until=now+KEY_PRESS_LOCK_MS;
+    return curr_key;
+}
+
+static s_Key3x4_t PCF8574_MapTo3x4(uint8_t raw_key)
+{
+    switch (raw_key)
+    {
+    case 1U:  return KEY34_1;
+    case 2U:  return KEY34_2;
+    case 3U:  return KEY34_3;
+
+    case 5U:  return KEY34_4;
+    case 6U:  return KEY34_5;
+    case 7U:  return KEY34_6;
+
+    case 9U:  return KEY34_7;
+    case 10U: return KEY34_8;
+    case 11U: return KEY34_9;
+
+    case 13U: return KEY34_BACKSPACE;
+    case 14U: return KEY34_0;
+    case 15U: return KEY34_ENTER;
+
+    default:  return KEY34_NONE;
+    }
+}
+
+s_Key3x4_t PCF8574_Keypad3x4_Receive(void)
+{
+    uint8_t raw_key = PCF8574_Keypad_Receive();
+    if (raw_key == KEY_NONE)
+    {
+        return KEY34_NONE;
+    }
+    return PCF8574_MapTo3x4(raw_key);
 }
