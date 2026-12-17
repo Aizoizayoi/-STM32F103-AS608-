@@ -11,14 +11,12 @@
 */
 
 #include "main.h"
+#include <stdio.h>
+#include <string.h>
 
 #include "as608_drv.h"
 #include "ch340_drv.h"
 #include "fingerprint_app.h"
-
-#include <stdio.h>
-#include <string.h>
-
 #include "matrixkey_app.h"
 
 
@@ -389,22 +387,24 @@ void Fingerprint_Menu_Match(void)
 	as608_ack_t ack;		//应答
 	uint16_t page_id;		//要存入的指纹的id号
 	uint16_t match_score;	//匹配得分
-	uint32_t timeout = 0;	//超时计时
+	static uint32_t timeout = 0;	//超时计时
 
 	printf("Please put your finger to match.\r\n");		//打印提示
 	timeout = HAL_GetTick();							//超时计时开始
 	while (1)
 	{
-		ack = (as608_ack_t)AS608_GetImage();			//获取指纹图像
+		ack = AS608_GetImage();			//获取指纹图像
 		if (ack == AS608_ACK_OK)						//判断是否获取成功
 			break;
-		else if (ack == AS608_ACK_NO_FINGER)			//未放手指
+
+		if (ack == AS608_ACK_NO_FINGER)			//未放手指
 		{
 			if (HAL_GetTick() - timeout > MATCH_TIMEOUT)		//计时等待放置手指
 			{
 				printf("Match: Wait finger timeout.\r\n");		//打印提示，未放置超时
 				return;									//退回主菜单
 			}
+
 		}
 		else//获取异常
 		{

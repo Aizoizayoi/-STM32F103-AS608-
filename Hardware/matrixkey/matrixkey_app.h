@@ -20,8 +20,11 @@ typedef enum
 }s_matrix_evt;
 
 #define PWD_CHANGE_RETRY  3U
-#define MATRIXKEY_BUF_MAX    127U
+#define MATRIXKEY_BUF_MAX    128U   /* 与 CH340_RX_SIZE 对齐，可容纳一帧含 '\0' */
 #define MATRIXKEY_PWD_LEN    6U
+/* 密码字节数(含 '\0') 向上取整到 word 个数，供 Flash 按字读写 */
+#define MATRIXKEY_PWD_BYTES  (MATRIXKEY_PWD_LEN + 1U)
+#define MATRIXKEY_PWD_WORDS  ((MATRIXKEY_PWD_BYTES + 3U) / 4U)
 
 void Matrix_Input_Reset(void);
 HAL_StatusTypeDef Matrix_PWD_Verify(char *pwd, const uint16_t len);
