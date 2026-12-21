@@ -1,3 +1,5 @@
+视频演示链接：【STM32F1密码锁1.0版本演示-hal版】 https://www.bilibili.com/video/BV1NAmZzVEoY/?share_source=copy_web&vd_source=86908d502588760a43e7fd2c333a86de
+
 版本说明：
 6.2  单独把as608_workshop提取了出来，main仅调动函数
 6.3  接收模式从receive_IT改成DMA，应答判断从RxEventCallback里进行改成：RxEventCallback接收完完整的应答后，在单独的函数里判断。降低中断的时间，并适配DMA，方便移植。
