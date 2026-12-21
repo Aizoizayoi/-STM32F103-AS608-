@@ -24,7 +24,7 @@ typedef enum
 static s_pwd_change s_pwd_step=PWD_CHANGE_IDLE; //密码修改当前进度
 static uint8_t s_pwd_retry=PWD_CHANGE_RETRY;    //密码可重试次数
 static uint8_t s_pwd_wait_idle = 0U;            //串口等空标志位
-static char current_password[MATRIXKEY_BUF_MAX]="123456";   //当前密码
+static char current_password[MATRIXKEY_BUF_MAX]=MATRIXKEY_DEFAULT_PWD;   //当前密码
 
 /**
  * @brief 4*4矩阵按键映射成常见密码锁3*4按键
@@ -113,9 +113,17 @@ HAL_StatusTypeDef Matrix_Save_PWD()
 HAL_StatusTypeDef Matrix_Get_PWD()
 {
     uint32_t pwd_words[MATRIXKEY_PWD_WORDS] = {0};   //接收缓存
+    char pwd_buf[MATRIXKEY_BUF_MAX] = {0};           //Flash读出的密码暂存
+
     Stm32flash_ReadData(STM32_FLASH_ADD, pwd_words, MATRIXKEY_PWD_WORDS);   //读字
-    memcpy(current_password, pwd_words, MATRIXKEY_PWD_BYTES); //密码迁移
-    current_password[MATRIXKEY_PWD_LEN] = '\0'; //转换成字符串
+    memcpy(pwd_buf, pwd_words, MATRIXKEY_PWD_BYTES); //密码迁移
+    pwd_buf[MATRIXKEY_PWD_LEN] = '\0';               //转换成字符串
+
+    if (Matrix_String_Verify(pwd_buf, MATRIXKEY_PWD_LEN) == HAL_OK) //Flash中是合法的6位数字密码
+        strcpy(current_password, pwd_buf);
+    else
+        strcpy(current_password, MATRIXKEY_DEFAULT_PWD); //空白或损坏时回退默认密码
+
     return HAL_OK;
 }
 

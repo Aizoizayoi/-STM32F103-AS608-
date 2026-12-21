@@ -22,6 +22,7 @@ typedef enum
 #define PWD_CHANGE_RETRY  3U
 #define MATRIXKEY_BUF_MAX    128U   /* 与 CH340_RX_SIZE 对齐，可容纳一帧含 '\0' */
 #define MATRIXKEY_PWD_LEN    6U
+#define MATRIXKEY_DEFAULT_PWD "123456"  /* 默认密码，Flash 密码页空白或损坏时回退使用 */
 /* 密码字节数(含 '\0') 向上取整到 word 个数，供 Flash 按字读写 */
 #define MATRIXKEY_PWD_BYTES  (MATRIXKEY_PWD_LEN + 1U)
 #define MATRIXKEY_PWD_WORDS  ((MATRIXKEY_PWD_BYTES + 3U) / 4U)
