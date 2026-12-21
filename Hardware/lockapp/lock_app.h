@@ -1,0 +1,11 @@
+//
+// Created by Administrator on 2026/12/11.
+//
+
+#ifndef STM32_FINGERPRINT_PASSWORD_LOCK_LOCK_APP_H
+#define STM32_FINGERPRINT_PASSWORD_LOCK_LOCK_APP_H
+
+
+void lock_app(void);
+
+#endif //STM32_FINGERPRINT_PASSWORD_LOCK_LOCK_APP_H
