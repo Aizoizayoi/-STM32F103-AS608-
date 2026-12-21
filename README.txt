@@ -1,5 +1,5 @@
-视频演示链接：[【STM32F1密码锁1.0版本演示-hal版】[]( https://www.bilibili.com/video/BV1NAmZzVEoY/?share_source=copy_web&vd_source=86908d502588760a43e7fd2c333a86de)
-![项目截图](Doc/项目图片.jpg)
+视频演示链接：[【STM32F1密码锁1.0版本演示-hal版】]( https://www.bilibili.com/video/BV1NAmZzVEoY/?share_source=copy_web&vd_source=86908d502588760a43e7fd2c333a86de)
+![项目截图](Doc/Project_Picture.jpg)
 
 版本说明：
 6.2  单独把as608_workshop提取了出来，main仅调动函数
